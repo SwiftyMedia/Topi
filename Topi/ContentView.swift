@@ -17,9 +17,7 @@ struct ContentView: View {
             }
             .tag(AppTab.shorts)
 
-            NavigationStack {
-                EmptyTabView(title: "Search", systemImage: "magnifyingglass")
-            }
+            YouTubeSearchView()
             .tabItem {
                 Image(systemName: "magnifyingglass")
             }

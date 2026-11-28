@@ -157,17 +157,7 @@ private struct YouTubeRecommendationRow: View {
     var body: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 8) {
-            AsyncImage(url: thumbnailURL) { phase in
-                if let image = phase.image {
-                    image
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Rectangle()
-                        .fill(.quaternary)
-                        .overlay { Image(systemName: "play.rectangle") }
-                }
-            }
+            YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
             .frame(maxWidth: .infinity)
             .frame(height: 210)
             .clipShape(RoundedRectangle(cornerRadius: 12))
