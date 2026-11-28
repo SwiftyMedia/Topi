@@ -11,9 +11,7 @@ struct ContentView: View {
                 }
             .tag(AppTab.home)
 
-            NavigationStack {
-                EmptyTabView(title: "Shorts", systemImage: "play.rectangle.on.rectangle.fill")
-            }
+            YouTubeShortsView()
             .tabItem {
                 Image(systemName: "play.rectangle.fill")
             }
