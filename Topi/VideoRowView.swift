@@ -31,6 +31,10 @@ struct VideoRowView: View {
             .buttonStyle(.plain)
 
             HStack(alignment: .top, spacing: 8) {
+                channelAvatar
+                    .frame(width: 36, height: 36)
+                    .clipShape(Circle())
+
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(video.title.isEmpty ? "Untitled video" : video.title)
@@ -75,18 +79,6 @@ struct VideoRowView: View {
             Label("Play", systemImage: "play.fill")
         }
 
-        Button {
-            playerManager.playNext(video)
-        } label: {
-            Label("Play Next", systemImage: "text.insert")
-        }
-
-        Button {
-            playerManager.enqueue(video)
-        } label: {
-            Label("Add to Queue", systemImage: "text.append")
-        }
-
         Divider()
 
         Button {
@@ -113,12 +105,36 @@ struct VideoRowView: View {
 
     private var metadataLine: String? {
         let parts = [
-            video.channelTitle,
             video.shortViewCountText ?? video.viewCountText,
             video.publishedTimeText
         ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !parts.isEmpty else { return nil }
         return parts.joined(separator: " • ")
+    }
+
+    @ViewBuilder
+    private var channelAvatar: some View {
+        if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallbackAvatar
+                }
+            }
+        } else {
+            fallbackAvatar
+        }
+    }
+
+    private var fallbackAvatar: some View {
+        Circle()
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: "person.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
     }
 }

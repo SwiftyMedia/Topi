@@ -10,17 +10,6 @@ struct SubscriptionsView: View {
         content
             .navigationTitle("Subscriptions")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if session.isSignedIn && !model.videos.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            playerManager.playQueue(model.videos, startAt: 0)
-                        } label: {
-                            Label("Play All", systemImage: "play.fill")
-                        }
-                    }
-                }
-            }
         .task(id: session.state) {
             if session.isSignedIn {
                 await model.refresh(using: session)
@@ -44,7 +33,11 @@ struct SubscriptionsView: View {
                 Button("Sign In") {
                     session.requestSignIn()
                 }
-                .buttonStyle(.borderedProminent)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                .foregroundStyle(.white)
             }
         case .signedIn:
             if model.isLoading && model.videos.isEmpty {
@@ -58,6 +51,11 @@ struct SubscriptionsView: View {
                     Button("Try Again") {
                         Task { await model.refresh(using: session) }
                     }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             } else if model.videos.isEmpty {
                 ContentUnavailableView(

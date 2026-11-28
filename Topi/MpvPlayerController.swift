@@ -19,7 +19,6 @@ enum MpvPlaybackState: Equatable {
 @Observable
 final class MpvPlayerController {
     private(set) var state: MpvPlaybackState = .idle
-    var onPlaybackEnded: (() -> Void)?
 
     let glContext: EAGLContext = EAGLContext(api: .openGLES2)!
 
@@ -224,12 +223,10 @@ final class MpvPlayerController {
             case MPV_EVENT_FILE_LOADED:
                 state = .playing
             case MPV_EVENT_END_FILE:
-                var isEOF = false
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
                     let reason = data.pointee.reason.rawValue
                     let error = data.pointee.error
-                    isEOF = (reason == MPV_END_FILE_REASON_EOF.rawValue)
-                    if !isEOF && error != 0 {
+                    if reason != MPV_END_FILE_REASON_EOF.rawValue && error != 0 {
                         let errorText = String(cString: mpv_error_string(error))
                         TopiLog.player.error(
                             "MPV end-file reason=\(reason) error=\(error) detail=\(errorText, privacy: .public)"
@@ -237,9 +234,6 @@ final class MpvPlayerController {
                     }
                 }
                 state = .idle
-                if isEOF {
-                    onPlaybackEnded?()
-                }
             case MPV_EVENT_LOG_MESSAGE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
                     let prefix = data.pointee.prefix.map { String(cString: $0) } ?? ""

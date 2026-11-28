@@ -53,6 +53,11 @@ struct YouTubeLoginView: View {
                     Button("Try Again") {
                         Task { await model.refreshHome(using: session) }
                     }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             } else {
                 ScrollView {

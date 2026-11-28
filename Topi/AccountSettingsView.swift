@@ -14,26 +14,6 @@ struct AccountSettingsView: View {
             List {
                 accountSection
 
-                Section("Library") {
-                    NavigationLink {
-                        HistoryListView(model: libraryModel, onPlayVideo: { video in
-                            dismiss()
-                            playerManager.playNow(video)
-                        })
-                    } label: {
-                        Label("Watch History", systemImage: "clock.arrow.circlepath")
-                    }
-
-                    NavigationLink {
-                        LikesListView(model: libraryModel, onPlayVideo: { video in
-                            dismiss()
-                            playerManager.playNow(video)
-                        })
-                    } label: {
-                        Label("Liked Videos", systemImage: "hand.thumbsup")
-                    }
-                }
-
                 Section("Playback") {
                     Picker(selection: $settings.videoQuality) {
                         ForEach(TopiVideoQuality.allCases) { quality in
@@ -41,10 +21,6 @@ struct AccountSettingsView: View {
                         }
                     } label: {
                         Label("Video Quality", systemImage: "sparkles.tv")
-                    }
-
-                    Toggle(isOn: $settings.autoplayQueue) {
-                        Label("Autoplay Queue", systemImage: "infinity")
                     }
 
                     Toggle(isOn: $settings.saveWatchHistory) {
@@ -117,43 +93,61 @@ struct AccountSettingsView: View {
 
     private var accountSection: some View {
         Section {
-            HStack(spacing: 14) {
-                accountAvatar
-                    .frame(width: 52, height: 52)
-                    .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 14) {
+                    accountAvatar
+                        .frame(width: 52, height: 52)
+                        .clipShape(Circle())
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.account?.name ?? "Guest")
-                        .font(.headline)
-                        .lineLimit(1)
-
-                    if let subtitle = accountSubtitle {
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.account?.name ?? "Guest")
+                            .font(.headline)
                             .lineLimit(1)
-                    } else if !session.isSignedIn {
-                        Text("Not signed in")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+
+                        if let subtitle = accountSubtitle {
+                            Text(subtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        } else if !session.isSignedIn {
+                            Text("Not signed in")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+
+                    Spacer(minLength: 8)
                 }
 
-                Spacer(minLength: 8)
+                HStack(spacing: 12) {
+                    if session.isSignedIn {
+                        Button("View channel") {
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(.white)
 
-                if session.isSignedIn {
-                    Button("Logout") {
-                        Task { await session.signOut() }
+                        Button("Get Premium") {
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(.primary)
+                    } else {
+                        Button("Sign In") {
+                            session.requestSignIn()
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(.white)
                     }
-                    .buttonStyle(.bordered)
-                } else {
-                    Button("Login") {
-                        session.requestSignIn()
-                    }
-                    .buttonStyle(.borderedProminent)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
     }

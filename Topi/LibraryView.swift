@@ -1,6 +1,49 @@
 import SwiftUI
 import SwiftyTube
 
+struct LibraryView: View {
+    @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @State private var model = LibraryModel()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("History") {
+                    NavigationLink {
+                        HistoryListView(model: model, onPlayVideo: { video in
+                            playerManager.playNow(video)
+                        })
+                    } label: {
+                        Label("Watch History", systemImage: "clock.arrow.circlepath")
+                    }
+                }
+
+                Section("Library") {
+                    NavigationLink {
+                        LikesListView(model: model, onPlayVideo: { video in
+                            playerManager.playNow(video)
+                        })
+                    } label: {
+                        Label("Liked Videos", systemImage: "hand.thumbsup")
+                    }
+                }
+            }
+            .navigationTitle("Library")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .task(id: session.state) {
+            if session.isSignedIn {
+                async let h: () = model.refreshHistory(using: session)
+                async let l: () = model.refreshLikes(using: session)
+                _ = await (h, l)
+            } else {
+                model.clearRemote()
+            }
+        }
+    }
+}
+
 struct HistoryListView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Bindable var model: LibraryModel
@@ -21,6 +64,11 @@ struct HistoryListView: View {
                     Button("Try Again") {
                         Task { await model.refreshHistory(using: session) }
                     }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             } else if items.isEmpty {
                 ContentUnavailableView {
@@ -34,7 +82,11 @@ struct HistoryListView: View {
                         Button("Sign In") {
                             session.requestSignIn()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(.white)
                     }
                 }
             } else {
@@ -94,7 +146,6 @@ struct HistoryListView: View {
 struct LikesListView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
-    @Environment(\.dismiss) private var dismiss
     @Bindable var model: LibraryModel
     let onPlayVideo: (YouTubeVideo) -> Void
 
@@ -109,7 +160,11 @@ struct LikesListView: View {
                     Button("Sign In") {
                         session.requestSignIn()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             } else if model.isLoadingLikes && model.likedVideos.isEmpty {
                 ProgressView("Loading liked videos…")
@@ -123,6 +178,11 @@ struct LikesListView: View {
                     Button("Try Again") {
                         Task { await model.refreshLikes(using: session) }
                     }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             } else if model.likedVideos.isEmpty {
                 ContentUnavailableView(
@@ -159,17 +219,5 @@ struct LikesListView: View {
         }
         .navigationTitle("Liked Videos")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if session.isSignedIn && !model.likedVideos.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                        playerManager.playQueue(model.likedVideos, startAt: 0)
-                    } label: {
-                        Label("Play All", systemImage: "play.fill")
-                    }
-                }
-            }
-        }
     }
 }

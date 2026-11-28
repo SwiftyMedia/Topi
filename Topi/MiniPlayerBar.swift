@@ -47,17 +47,6 @@ struct MiniPlayerBar: View {
                     .buttonStyle(.plain)
                 }
 
-                if playerManager.hasNext {
-                    Button {
-                        playerManager.skipToNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                }
-
                 Button {
                     playerManager.dismissPlayer()
                 } label: {

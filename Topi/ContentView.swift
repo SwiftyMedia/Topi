@@ -10,13 +10,29 @@ struct ContentView: View {
             Tab(value: AppTab.home) {
                 YouTubeLoginView()
             } label: {
-                tabLabel("Home", systemImage: "house.fill")
+                Label("Home", systemImage: "house.fill")
+                    .labelStyle(.iconOnly)
             }
 
             Tab(value: AppTab.shorts) {
                 YouTubeShortsView()
             } label: {
-                tabLabel("Shorts", systemImage: "play.rectangle.fill")
+                Label("Shorts", systemImage: "play.rectangle.fill")
+                    .labelStyle(.iconOnly)
+            }
+
+            Tab(value: AppTab.subscriptions) {
+                SubscriptionsView()
+            } label: {
+                Label("Subscriptions", systemImage: "bell.fill")
+                    .labelStyle(.iconOnly)
+            }
+
+            Tab(value: AppTab.library) {
+                LibraryView()
+            } label: {
+                Label("Library", systemImage: "play.rectangle.stack.fill")
+                    .labelStyle(.iconOnly)
             }
         }
         .tint(.primary)
@@ -85,4 +101,6 @@ struct ContentView: View {
 private enum AppTab: Hashable {
     case home
     case shorts
+    case subscriptions
+    case library
 }

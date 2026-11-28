@@ -57,6 +57,11 @@ struct YouTubeShortsView: View {
                 Button("Try Again") {
                     Task { await model.load() }
                 }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                .foregroundStyle(.white)
             }
         } else {
             ScrollView(.vertical) {

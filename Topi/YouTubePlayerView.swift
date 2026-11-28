@@ -8,6 +8,7 @@ struct PersistentYouTubePlayerView: View {
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
     @State private var showControls = true
+    @State private var showVideoDetails = false
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -52,37 +53,22 @@ struct PersistentYouTubePlayerView: View {
             List {
                 Section {
                     videoInfoHeader(video: video)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
                 }
 
                 Section {
-                    ForEach(Array(playerManager.queue.enumerated()), id: \.element.videoId) { index, item in
-                        queueRow(item: item, index: index)
-                    }
-                    .onDelete { offsets in
-                        playerManager.removeFromQueue(at: offsets)
-                    }
-                    .onMove { source, destination in
-                        playerManager.moveQueueItems(from: source, to: destination)
-                    }
-                } header: {
-                    HStack {
-                        Text("Queue (\(playerManager.queue.count))")
-                        Spacer()
-                        if !playerManager.upNext.isEmpty {
-                            Button("Clear Up Next") {
-                                playerManager.clearUpNext()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .textCase(nil)
-                        }
-                    }
+                    CommentsView(video: video, commentsContinuation: playerManager.commentsContinuation)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
                 }
 
                 if !playerManager.relatedVideos.isEmpty {
-                    Section("Related Videos") {
+                    Section {
                         ForEach(playerManager.relatedVideos, id: \.videoId) { related in
-                            relatedRow(video: related)
+                            VideoRowView(video: related) {
+                                playerManager.playNow(related)
+                            }
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                            .listRowSeparator(.hidden)
                         }
                     }
                 }
@@ -90,6 +76,11 @@ struct PersistentYouTubePlayerView: View {
             .listStyle(.insetGrouped)
         }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .sheet(isPresented: $showVideoDetails) {
+            if let video = playerManager.currentVideo {
+                VideoDetailsSheet(video: video)
+            }
+        }
     }
 
     @ViewBuilder
@@ -180,30 +171,12 @@ struct PersistentYouTubePlayerView: View {
     private var transportBar: some View {
         HStack(spacing: 18) {
             Button {
-                playerManager.skipToPrevious()
-            } label: {
-                Image(systemName: "backward.fill")
-                    .frame(width: 30, height: 30)
-            }
-            .disabled(!playerManager.hasPrevious)
-            .opacity(playerManager.hasPrevious ? 1 : 0.4)
-
-            Button {
                 playerManager.togglePlayPause()
             } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3.weight(.semibold))
                     .frame(width: 34, height: 34)
             }
-
-            Button {
-                playerManager.skipToNext()
-            } label: {
-                Image(systemName: "forward.fill")
-                    .frame(width: 30, height: 30)
-            }
-            .disabled(!playerManager.hasNext)
-            .opacity(playerManager.hasNext ? 1 : 0.4)
 
             if case .buffering = playerManager.player.state {
                 ProgressView()
@@ -236,152 +209,294 @@ struct PersistentYouTubePlayerView: View {
     }
 
     private func videoInfoHeader(video: YouTubeVideo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            // Title on top - fills first row
             Text(video.title.isEmpty ? "Untitled video" : video.title)
                 .font(.headline)
+                .lineLimit(2)
 
-            HStack(spacing: 6) {
-                if let channel = video.channelTitle, !channel.isEmpty {
-                    Text(channel)
-                        .fontWeight(.medium)
-                }
-                if let views = video.shortViewCountText ?? video.viewCountText, !views.isEmpty {
-                    Text("• \(views)")
+            // Channel row with avatar, @handle, subscribe
+            HStack(spacing: 10) {
+                channelAvatar(video: video)
+                    .frame(width: 32, height: 32)
+                    .clipShape(Circle())
+
+                HStack(spacing: 4) {
+                    if let channel = video.channelTitle, !channel.isEmpty {
+                        Text("@\(channel)")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                    } label: {
+                        Text("Subscribe")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .foregroundStyle(.white)
                 }
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
 
-            HStack(spacing: 10) {
+            // Stats row with views, likes, published date
+            HStack(spacing: 12) {
+                if let views = video.shortViewCountText ?? video.viewCountText, !views.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eye")
+                            .font(.caption)
+                        Text(views)
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+
+                if let published = video.publishedTimeText, !published.isEmpty {
+                    Text(published)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    showVideoDetails = true
+                } label: {
+                    Text("more...")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+
+            // Action buttons row
+            HStack(spacing: 12) {
                 let isLiked = session.isLiked(video.videoId)
                 let isDisliked = session.isDisliked(video.videoId)
 
                 Button {
                     Task { await session.toggleLike(for: video) }
                 } label: {
-                    Label(isLiked ? "Liked" : "Like", systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                    Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.title3)
+                        .foregroundStyle(isLiked ? Color.accentColor : Color.primary)
                 }
-                .tint(isLiked ? .accentColor : .primary)
-                .glassEffect(.regular.interactive(), in: .capsule)
 
                 Button {
                     Task { await session.toggleDislike(for: video) }
                 } label: {
-                    Label(isDisliked ? "Disliked" : "Dislike", systemImage: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                    Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                        .font(.title3)
+                        .foregroundStyle(isDisliked ? Color.accentColor : Color.primary)
                 }
-                .tint(isDisliked ? .accentColor : .primary)
-                .glassEffect(.regular.interactive(), in: .capsule)
-
-                Spacer()
 
                 Button {
-                    onCollapse()
                 } label: {
-                    Image(systemName: "pip.enter")
-                        .padding(8)
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.title3)
+                        .foregroundStyle(.primary)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
-            }
-            .font(.subheadline.weight(.medium))
-            .buttonStyle(.plain)
-        }
-    }
 
-    private func queueRow(item: YouTubeVideo, index: Int) -> some View {
-        let isCurrent = index == playerManager.currentIndex
-        return Button {
-            playerManager.playFromQueue(at: index)
-        } label: {
-            HStack(spacing: 12) {
-                YouTubeVideoThumbnail(url: item.thumbnailURL.flatMap(URL.init(string:)), placeholder: "play.rectangle")
-                    .frame(width: 72, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title.isEmpty ? "Untitled video" : item.title)
-                        .font(.subheadline.weight(isCurrent ? .bold : .regular))
-                        .lineLimit(2)
-                        .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                    if let channel = item.channelTitle {
-                        Text(channel)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                Button {
+                } label: {
+                    Image(systemName: "bookmark")
+                        .font(.title3)
+                        .foregroundStyle(.primary)
                 }
 
                 Spacer()
-
-                if isCurrent {
-                    Image(systemName: "speaker.wave.2.fill")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
             }
-        }
-        .buttonStyle(.plain)
-    }
+            .buttonStyle(.plain)
 
-    private func relatedRow(video: YouTubeVideo) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                playerManager.playNow(video)
-            } label: {
-                HStack(spacing: 12) {
-                    YouTubeVideoThumbnail(url: video.thumbnailURL.flatMap(URL.init(string:)), placeholder: "play.rectangle")
-                        .frame(width: 88, height: 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(video.title.isEmpty ? "Untitled video" : video.title)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(2)
-                        if let channel = video.channelTitle {
-                            Text(channel)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "music.note")
+                            Text("Music in this video")
                         }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 16))
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
 
-            Menu {
-                Button {
-                    playerManager.playNext(video)
-                } label: {
-                    Label("Play Next", systemImage: "text.insert")
+                    Button {
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.alignleft")
+                            Text("Transcript")
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .foregroundStyle(.primary)
                 }
-                Button {
-                    playerManager.enqueue(video)
-                } label: {
-                    Label("Add to Queue", systemImage: "text.append")
-                }
-                Button {
-                    Task { await session.toggleLike(for: video) }
-                } label: {
-                    let liked = session.isLiked(video.videoId)
-                    Label(liked ? "Remove Like" : "Like Video", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                }
-            } label: {
-                Image(systemName: "plus.circle")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                .padding(.horizontal, 1)
             }
-            .buttonStyle(.plain)
         }
     }
 
     private var isPlaying: Bool {
         if case .playing = playerManager.player.state { return true }
         return false
+    }
+
+    @ViewBuilder
+    private func channelAvatar(video: YouTubeVideo) -> some View {
+        if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallbackAvatar
+                }
+            }
+        } else {
+            fallbackAvatar
+        }
+    }
+
+    private var fallbackAvatar: some View {
+        Circle()
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: "person.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+    }
+}
+
+struct VideoDetailsSheet: View {
+    let video: YouTubeVideo
+    @Environment(YouTubeAccountSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(video.title.isEmpty ? "Untitled video" : video.title)
+                            .font(.headline)
+                            .lineLimit(3)
+
+                        HStack(spacing: 12) {
+                            channelAvatar(video: video)
+                                .frame(width: 40, height: 40)
+                                .clipShape(Circle())
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                if let channel = video.channelTitle {
+                                    Text(channel)
+                                        .font(.subheadline)
+                                        .fontWeight(.semibold)
+                                }
+                                if let handle = video.channelTitle {
+                                    Text("@\(handle)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Section("Details") {
+                    if let views = video.viewCountText ?? video.shortViewCountText {
+                        HStack {
+                            Label("Views", systemImage: "eye")
+                            Spacer()
+                            Text(views)
+                        }
+                    }
+
+                    if let published = video.publishedTimeText {
+                        HStack {
+                            Label("Published", systemImage: "calendar")
+                            Spacer()
+                            Text(published)
+                        }
+                    }
+
+                    if let duration = video.durationSeconds {
+                        HStack {
+                            Label("Duration", systemImage: "clock")
+                            Spacer()
+                            Text(DurationFormat.playbackTime(TimeInterval(duration)))
+                        }
+                    }
+
+                    if video.isLive {
+                        HStack {
+                            Label("Status", systemImage: "livephoto")
+                            Spacer()
+                            Text("Live")
+                                .foregroundStyle(.red)
+                        }
+                    }
+
+                    if let channelId = video.channelId {
+                        HStack {
+                            Label("Channel ID", systemImage: "person")
+                            Spacer()
+                            Text(channelId)
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+
+                    HStack {
+                        Label("Video ID", systemImage: "video")
+                        Spacer()
+                        Text(video.videoId)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .navigationTitle("Video Details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func channelAvatar(video: YouTubeVideo) -> some View {
+        if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Circle()
+                        .fill(.quaternary)
+                        .overlay {
+                            Image(systemName: "person.fill")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+        } else {
+            Circle()
+                .fill(.quaternary)
+                .overlay {
+                    Image(systemName: "person.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+        }
     }
 }
 
@@ -412,17 +527,6 @@ struct YouTubePlayerView: View {
                 MpvPlayerView(controller: player)
                     .task(id: streamTarget) {
                         player.play(target: streamTarget)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.headline)
-                                .padding(12)
-                                .background(.black.opacity(0.55), in: Circle())
-                        }
-                        .padding()
                     }
                     .overlay(alignment: .bottom) {
                         controls
@@ -465,50 +569,117 @@ struct YouTubePlayerView: View {
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(video.title)
-                .font(.headline)
-                .lineLimit(2)
-            HStack {
-                Button {
-                    if case .playing = player.state {
-                        player.pause()
-                    } else {
-                        player.resume()
+        ZStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    if let channelTitle = video.channelTitle {
+                        Text(channelTitle)
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
                     }
-                } label: {
-                    Image(systemName: player.state == .playing ? "pause.fill" : "play.fill")
-                }
-                if allowsFullscreen {
+                    Spacer()
                     Button {
-                        isFullscreen = true
+                        dismiss()
                     } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        Image(systemName: "xmark")
+                            .font(.headline)
+                            .padding(12)
+                            .background(.black.opacity(0.55), in: Circle())
                     }
                 }
-                if case .failed = player.state {
+
+                Text(video.title)
+                    .font(.headline)
+                    .lineLimit(2)
+
+                HStack {
                     Button {
-                        Task { await model.retry() }
+                        if case .playing = player.state {
+                            player.pause()
+                        } else {
+                            player.resume()
+                        }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Image(systemName: player.state == .playing ? "pause.fill" : "play.fill")
+                    }
+                    if allowsFullscreen {
+                        Button {
+                            isFullscreen = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        }
+                    }
+                    if case .failed = player.state {
+                        Button {
+                            Task { await model.retry() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    Spacer()
+                    if case .buffering = player.state {
+                        ProgressView()
                     }
                 }
-                Spacer()
+                .font(.title3)
+                if case .loading = player.state {
+                    ProgressView("Loading…")
+                }
                 if case .buffering = player.state {
-                    ProgressView()
+                    ProgressView("Buffering…")
                 }
             }
-            .font(.title3)
-            if case .loading = player.state {
-                ProgressView("Loading…")
+            .foregroundStyle(.white)
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(spacing: 20) {
+                Spacer()
+
+                Button {
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "heart")
+                            .font(.title2)
+                        Text("Like")
+                            .font(.caption2)
+                    }
+                }
+
+                Button {
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "bubble.right")
+                            .font(.title2)
+                        Text("Comment")
+                            .font(.caption2)
+                    }
+                }
+
+                Button {
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.title2)
+                        Text("Share")
+                            .font(.caption2)
+                    }
+                }
+
+                Button {
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "bookmark")
+                            .font(.title2)
+                        Text("Save")
+                            .font(.caption2)
+                    }
+                }
             }
-            if case .buffering = player.state {
-                ProgressView("Buffering…")
-            }
+            .foregroundStyle(.white)
+            .padding(.trailing, 12)
+            .padding(.bottom, 80)
         }
-        .foregroundStyle(.white)
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.black.opacity(0.7))
     }
 }
