@@ -10,30 +10,21 @@ struct ContentView: View {
             Tab(value: AppTab.home) {
                 YouTubeLoginView()
             } label: {
-                Label("Home", systemImage: "house.fill")
-                    .labelStyle(.iconOnly)
+                Image(systemName: "house")
             }
 
             Tab(value: AppTab.shorts) {
                 YouTubeShortsView()
             } label: {
-                Label("Shorts", systemImage: "play.rectangle.fill")
-                    .labelStyle(.iconOnly)
+                Image(systemName: "play.rectangle")
             }
 
             Tab(value: AppTab.subscriptions) {
                 SubscriptionsView()
             } label: {
-                Label("Subscriptions", systemImage: "bell.fill")
-                    .labelStyle(.iconOnly)
+                Image(systemName: "play.square.stack")
             }
 
-            Tab(value: AppTab.library) {
-                LibraryView()
-            } label: {
-                Label("Library", systemImage: "play.rectangle.stack.fill")
-                    .labelStyle(.iconOnly)
-            }
         }
         .tint(.primary)
         .tabBarMinimizeBehavior(.never)
@@ -91,16 +82,10 @@ struct ContentView: View {
             }
         }
     }
-
-    private func tabLabel(_ title: String, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .labelStyle(.iconOnly)
-    }
 }
 
 private enum AppTab: Hashable {
     case home
     case shorts
     case subscriptions
-    case library
 }

@@ -10,6 +10,7 @@ final class TopiPlayerManager {
     private(set) var currentVideo: YouTubeVideo?
     private(set) var relatedVideos: [YouTubeVideo] = []
     private(set) var commentsContinuation: String?
+    private(set) var likeCountText: String?
     private(set) var isLoadingStream = false
     private(set) var streamError: String?
     private(set) var streamTarget: String?
@@ -61,6 +62,7 @@ final class TopiPlayerManager {
         currentVideo = nil
         streamTarget = nil
         streamError = nil
+        likeCountText = nil
         isLoadingStream = false
         relatedVideos = []
         commentsContinuation = nil
@@ -78,6 +80,7 @@ final class TopiPlayerManager {
         player.stop()
         streamTarget = nil
         streamError = nil
+        likeCountText = nil
         relatedVideos = []
 
         session?.recordWatch(video)
@@ -136,7 +139,8 @@ final class TopiPlayerManager {
             let nextJSON = try await client.next(videoId: videoId, client: .web)
             if Task.isCancelled { return }
             let watch = YouTubeWatchParser.watch(in: nextJSON, videoId: videoId)
-            relatedVideos = watch.related
+            relatedVideos = watch.related.filter { !$0.isShort }
+            likeCountText = watch.video?.likeCountText
             commentsContinuation = watch.commentsContinuation
             print("📊 [TopiPlayerManager] Loaded \(watch.related.count) related videos")
             print("📊 [TopiPlayerManager] Comments continuation: \(watch.commentsContinuation ?? "nil")")

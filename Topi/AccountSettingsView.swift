@@ -3,6 +3,7 @@ import SwiftyTube
 
 struct AccountSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var settings = TopiSettings.shared
@@ -61,14 +62,6 @@ struct AccountSettingsView: View {
                     }
                 }
 
-                Section("About") {
-                    HStack {
-                        Label("Topi", systemImage: "play.circle")
-                        Spacer()
-                        Text(appVersion)
-                            .foregroundStyle(.secondary)
-                    }
-                }
             }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
@@ -117,35 +110,28 @@ struct AccountSettingsView: View {
                     }
 
                     Spacer(minLength: 8)
-                }
 
-                HStack(spacing: 12) {
-                    if session.isSignedIn {
+                    if session.isSignedIn, let channelId = session.account?.channelId {
                         Button("View channel") {
+                            openURL(URL(string: "https://www.youtube.com/channel/\(channelId)")!)
                         }
                         .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                        .foregroundStyle(.white)
-
-                        Button("Get Premium") {
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 18))
-                        .foregroundStyle(.primary)
-                    } else {
-                        Button("Sign In") {
-                            session.requestSignIn()
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor, in: Capsule())
                         .foregroundStyle(.white)
                     }
+                }
+
+                if !session.isSignedIn {
+                    Button("Sign In") {
+                        session.requestSignIn()
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
                 }
             }
             .padding(.vertical, 4)
@@ -183,9 +169,5 @@ struct AccountSettingsView: View {
         if let handle = account.channelHandle, !handle.isEmpty { return handle }
         if let email = account.email, !email.isEmpty { return email }
         return nil
-    }
-
-    private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 }

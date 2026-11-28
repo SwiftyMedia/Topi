@@ -48,9 +48,9 @@ struct YouTubeSearchView: View {
                         }
                     }
                 }
-                .padding(.horizontal)
                 .padding(.vertical, 12)
             }
+            .background(TopiTheme.background.ignoresSafeArea())
             .refreshable {
                 await model.search(query: query, using: session)
             }

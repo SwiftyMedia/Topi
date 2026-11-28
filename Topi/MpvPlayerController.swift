@@ -19,6 +19,8 @@ enum MpvPlaybackState: Equatable {
 @Observable
 final class MpvPlayerController {
     private(set) var state: MpvPlaybackState = .idle
+    private(set) var positionSeconds: Double = 0
+    private(set) var durationSeconds: Double = 0
 
     let glContext: EAGLContext = EAGLContext(api: .openGLES2)!
 
@@ -27,6 +29,9 @@ final class MpvPlayerController {
     private var pendingTarget: String?
     private var isConfigured = false
     private var eventTimer: Timer?
+    /// Pause intent survives `configure()`: a preload that pauses before the
+    /// GL view exists must still start paused once the pending target loads.
+    private var wantsPaused = false
 
     func configure() {
         guard !isConfigured else { return }
@@ -64,6 +69,9 @@ final class MpvPlayerController {
 
         if let pendingTarget {
             play(target: pendingTarget)
+        }
+        if wantsPaused {
+            setProperty("pause", value: "yes")
         }
     }
 
@@ -166,13 +174,39 @@ final class MpvPlayerController {
     }
 
     func pause() {
+        wantsPaused = true
         setProperty("pause", value: "yes")
         state = .paused
     }
 
     func resume() {
+        wantsPaused = false
         setProperty("pause", value: "no")
         state = .playing
+    }
+
+    /// Loop the current file (Shorts). `loop-file=inf` repeats until stopped.
+    func setLooping(_ enabled: Bool) {
+        setProperty("loop-file", value: enabled ? "inf" : "no")
+    }
+
+    /// Absolute seek in seconds.
+    func seek(to seconds: Double) {
+        guard let handle else { return }
+        let amount = String(format: "%.3f", max(0, seconds))
+        let result = "seek".withCString { seek in
+            amount.withCString { position in
+                "absolute".withCString { flags in
+                    var command: [UnsafePointer<CChar>?] = [seek, position, flags, nil]
+                    return command.withUnsafeMutableBufferPointer { buffer in
+                        mpv_command(handle, buffer.baseAddress)
+                    }
+                }
+            }
+        }
+        if result < 0 {
+            TopiLog.player.error("MPV seek failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
+        }
     }
 
     func stop() {
@@ -215,6 +249,7 @@ final class MpvPlayerController {
     }
 
     private func pollEvents() {
+        updatePlaybackPosition()
         guard let handle else { return }
         while let event = mpv_wait_event(handle, 0), event.pointee.event_id != MPV_EVENT_NONE {
             switch event.pointee.event_id {
@@ -255,6 +290,24 @@ final class MpvPlayerController {
             default:
                 break
             }
+        }
+    }
+
+    private func updatePlaybackPosition() {
+        guard let handle else { return }
+        if let raw = propertyString("time-pos", handle: handle).flatMap(Double.init) {
+            positionSeconds = raw
+        }
+        if let raw = propertyString("duration", handle: handle).flatMap(Double.init) {
+            durationSeconds = raw
+        }
+    }
+
+    private func propertyString(_ name: String, handle: OpaquePointer) -> String? {
+        name.withCString { cName in
+            guard let value = mpv_get_property_string(handle, cName) else { return nil }
+            defer { mpv_free(UnsafeMutableRawPointer(value)) }
+            return String(cString: value)
         }
     }
 }

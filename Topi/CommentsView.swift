@@ -54,19 +54,8 @@ struct CommentsView: View {
                         onEdit: { _ in showAllComments = true },
                         onReport: { reportingComment = $0 }
                     )
-                }
-
-                if !model.items.isEmpty {
-                    Button {
-                        showAllComments = true
-                    } label: {
-                        Text(model.totalCountText.map { "View all \($0) comments" } ?? "View all comments")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showAllComments = true }
                 }
             }
         }

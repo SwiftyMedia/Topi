@@ -24,9 +24,9 @@ final class YouTubeLoginModel {
                 browseId: YouTubeFeeds.home,
                 client: .web
             )
-            let parsedVideos = YouTubeFeedParser.videos(in: response)
+            let parsedVideos = YouTubeFeedParser.videos(in: response).filter { !$0.isShort }
             let shelves = YouTubeFeedParser.shelves(in: response)
-            let shelfVideos = shelves.flatMap(\.videos)
+            let shelfVideos = shelves.flatMap(\.videos).filter { !$0.isShort }
             recommendations = parsedVideos.isEmpty ? shelfVideos : parsedVideos
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }

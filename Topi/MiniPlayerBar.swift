@@ -1,6 +1,8 @@
 import SwiftUI
 import SwiftyTube
 
+/// YouTube-style floating mini player: a rounded card with the video,
+/// title/channel, play-pause and close — rendered in liquid glass.
 struct MiniPlayerBar: View {
     let onExpand: () -> Void
 
@@ -12,16 +14,16 @@ struct MiniPlayerBar: View {
                 Button(action: onExpand) {
                     HStack(spacing: 10) {
                         YouTubeVideoThumbnail(url: thumbnailURL(for: video), placeholder: "play.rectangle")
-                            .frame(width: 44, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .frame(width: 96, height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(video.title.isEmpty ? "Untitled video" : video.title)
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                             if let channel = video.channelTitle, !channel.isEmpty {
                                 Text(channel)
-                                    .font(.caption2)
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -57,8 +59,11 @@ struct MiniPlayerBar: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
         }
     }
 

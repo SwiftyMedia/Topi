@@ -12,14 +12,10 @@ import SwiftyTube
 @main
 struct TopiApp: App {
     init() {
-        let logger = Logger(subsystem: "com.topi.app", category: "SwiftyTube")
+        // SwiftyTubeLog's os.Logger.debug output is suppressed by default, so
+        // forward every level through print to keep it visible in the console.
         SwiftyTubeLog.handler = { message, level in
-            switch level {
-            case .error:
-                logger.error("\(message, privacy: .public)")
-            case .notice, .debug, .info:
-                break
-            }
+            print("[SwiftyTube][\(level.rawValue)] \(message)")
         }
     }
 

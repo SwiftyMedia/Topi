@@ -27,6 +27,14 @@ struct LibraryView: View {
                     } label: {
                         Label("Liked Videos", systemImage: "hand.thumbsup")
                     }
+
+                    NavigationLink {
+                        SavedListView(onPlayVideo: { video in
+                            playerManager.playNow(video)
+                        })
+                    } label: {
+                        Label("Saved Videos", systemImage: "bookmark")
+                    }
                 }
             }
             .navigationTitle("Library")
@@ -121,7 +129,6 @@ struct HistoryListView: View {
                                 .padding(.vertical, 12)
                         }
                     }
-                    .padding(.horizontal)
                     .padding(.vertical, 12)
                 }
                 .refreshable {
@@ -140,6 +147,42 @@ struct HistoryListView: View {
                 }
             }
         }
+    }
+}
+
+struct SavedListView: View {
+    @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
+    let onPlayVideo: (YouTubeVideo) -> Void
+
+    var body: some View {
+        Group {
+            if session.savedVideos.isEmpty {
+                ContentUnavailableView {
+                    Label("No saved videos", systemImage: "bookmark")
+                } description: {
+                    Text("Tap the bookmark icon on a video to save it here.")
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 20) {
+                        ForEach(session.savedVideos, id: \.videoId) { video in
+                            VideoRowView(video: video) {
+                                onPlayVideo(video)
+                            }
+                            .contextMenu {
+                                Button("Remove", systemImage: "bookmark.slash", role: .destructive) {
+                                    session.toggleSave(for: video)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+        .navigationTitle("Saved Videos")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -209,7 +252,6 @@ struct LikesListView: View {
                                 .padding(.vertical, 12)
                         }
                     }
-                    .padding(.horizontal)
                     .padding(.vertical, 12)
                 }
                 .refreshable {

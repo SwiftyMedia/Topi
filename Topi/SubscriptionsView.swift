@@ -82,9 +82,9 @@ struct SubscriptionsView: View {
                                 .padding(.vertical, 12)
                         }
                     }
-                    .padding(.horizontal)
                     .padding(.vertical, 12)
                 }
+                .background(TopiTheme.background.ignoresSafeArea())
                 .refreshable {
                     await model.refresh(using: session)
                 }

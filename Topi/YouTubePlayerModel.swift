@@ -8,11 +8,12 @@ enum YouTubeStreamTarget {
         videoId: String,
         using client: InnerTubeClient,
         quality: VideoQuality,
+        chain: [FallbackClient]? = nil,
         resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
     ) async throws -> String {
         var request = StreamResolveRequest(
             videoId: videoId,
-            chain: ClientFallbackChain.youtube,
+            chain: chain ?? ClientFallbackChain.youtube,
             options: .default,
             policy: .playback
         )
@@ -60,9 +61,20 @@ final class YouTubePlayerModel {
     private let video: YouTubeVideo
     private let client = InnerTubeClient(config: .youtube)
     private let store = YouTubeAuthStore()
+    private let chain: [FallbackClient]?
 
-    init(video: YouTubeVideo) {
+    /// Chain order that resolves a Short in ~1 `/player` call: the mobile,
+    /// TVHTML5 and WEB clients return a muxed format directly, while the
+    /// direct-URL clients up front usually return nothing playable.
+    static let shortsChain: [FallbackClient] = [
+        FallbackClient(client: .mobile, skipValidation: false),
+        FallbackClient(client: .tvHtml5, skipValidation: false),
+        FallbackClient(client: .web, skipValidation: true)
+    ] + ClientFallbackChain.youtube
+
+    init(video: YouTubeVideo, chain: [FallbackClient]? = nil) {
         self.video = video
+        self.chain = chain
     }
 
     func load(forceRefresh: Bool = false) async {
@@ -83,10 +95,15 @@ final class YouTubePlayerModel {
                 streamTarget = try await YouTubeStreamTarget.resolve(
                     videoId: video.videoId,
                     using: client,
-                    quality: TopiSettings.shared.videoQuality.swiftyTubeQuality
+                    quality: TopiSettings.shared.videoQuality.swiftyTubeQuality,
+                    chain: chain
                 )
                 return
             } catch {
+                // A swipe-away cancels the task; that's not a playback failure.
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    return
+                }
                 if attempt == 1 {
                     await StreamCache.shared.remove(videoId: video.videoId)
                     continue

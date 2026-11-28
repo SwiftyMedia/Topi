@@ -1,25 +1,26 @@
 import SwiftUI
 import SwiftyTube
 
+/// Home tab wordmark: plain bold title, like YouTube's top bar.
+struct TopiWordmark: View {
+    var body: some View {
+        Text("Home")
+            .font(.system(size: 19, weight: .bold))
+            .tracking(-0.8)
+            .accessibilityLabel("Home")
+    }
+}
+
 struct TopBarActionCluster: View {
     @Environment(YouTubeAccountSession.self) private var session
 
     var body: some View {
         HStack(spacing: 10) {
             NavigationLink {
-                SubscriptionsView()
-            } label: {
-                Image(systemName: "bell")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 34, height: 34)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-
-            NavigationLink {
                 YouTubeSearchView()
             } label: {
                 Image(systemName: "magnifyingglass")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 17, weight: .medium))
                     .frame(width: 34, height: 34)
             }
             .glassEffect(.regular.interactive(), in: .circle)
@@ -55,11 +56,11 @@ struct TopBarActionCluster: View {
 
     private var fallbackAvatar: some View {
         Circle()
-            .fill(.quaternary)
+            .fill(TopiTheme.chip)
             .overlay {
                 Image(systemName: "person.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(TopiTheme.textSecondary)
             }
     }
 }

@@ -1,6 +1,8 @@
 import SwiftUI
 import SwiftyTube
 
+/// YouTube-style feed card: edge-to-edge 16:9 thumbnail with a duration
+/// badge, then channel avatar, title, meta line and a ⋮ menu.
 struct VideoRowView: View {
     let video: YouTubeVideo
     let onSelect: () -> Void
@@ -9,43 +11,41 @@ struct VideoRowView: View {
     @Environment(YouTubeAccountSession.self) private var session
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Button(action: onSelect) {
-                ZStack(alignment: .bottomTrailing) {
-                    YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 205)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                    if let badgeText = durationBadgeText {
-                        Text(badgeText)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(video.isLive ? Color.red : Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 5))
-                            .padding(8)
+                thumbnail
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let badge = durationBadgeText {
+                            Text(badge)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(video.isLive ? TopiTheme.liveRed : TopiTheme.badge, in: RoundedRectangle(cornerRadius: 4))
+                                .padding(8)
+                        }
                     }
-                }
             }
             .buttonStyle(.plain)
 
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
                 channelAvatar
-                    .frame(width: 36, height: 36)
+                    .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
                     .clipShape(Circle())
 
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(video.title.isEmpty ? "Untitled video" : video.title)
-                            .font(.headline)
+                            .font(.system(size: 15))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
                         if let subtitle = metadataLine {
                             Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(TopiTheme.textSecondary)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
@@ -58,17 +58,26 @@ struct VideoRowView: View {
                     menuActions
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.subheadline)
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
             }
+            .padding(.top, 12)
+            .padding(.leading, TopiTheme.pagePadding)
+            .padding(.trailing, 4)
         }
+        .padding(.bottom, 20)
         .contentShape(Rectangle())
         .contextMenu {
             menuActions
         }
+    }
+
+    @ViewBuilder
+    private var thumbnail: some View {
+        YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
     }
 
     @ViewBuilder
@@ -105,6 +114,7 @@ struct VideoRowView: View {
 
     private var metadataLine: String? {
         let parts = [
+            video.channelTitle,
             video.shortViewCountText ?? video.viewCountText,
             video.publishedTimeText
         ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -130,11 +140,11 @@ struct VideoRowView: View {
 
     private var fallbackAvatar: some View {
         Circle()
-            .fill(.quaternary)
+            .fill(TopiTheme.chip)
             .overlay {
                 Image(systemName: "person.fill")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(TopiTheme.textSecondary)
             }
     }
 }

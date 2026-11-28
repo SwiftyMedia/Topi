@@ -10,13 +10,11 @@ struct YouTubeLoginView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack(alignment: .center) {
-                    Text("Home")
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
+                    TopiWordmark()
                     Spacer()
                     TopBarActionCluster()
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, TopiTheme.pagePadding)
                 .padding(.vertical, 8)
 
                 homeView
@@ -68,9 +66,9 @@ struct YouTubeLoginView: View {
                             }
                         }
                     }
-                    .padding(.horizontal)
                     .padding(.vertical, 12)
                 }
+                .background(TopiTheme.background.ignoresSafeArea())
                 .refreshable {
                     await model.refreshHome(using: session)
                 }
