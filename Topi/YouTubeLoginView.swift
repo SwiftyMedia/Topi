@@ -49,7 +49,7 @@ struct YouTubeLoginView: View {
         switch model.state {
         case .loading, .signingIn:
             ProgressView("Loading YouTube…")
-        case .signedOut, .signedIn, .failed:
+        case .signedOut, .signedIn:
             if model.isLoadingRecommendations && model.recommendations.isEmpty {
                 ProgressView("Loading recommendations…")
             } else if let recommendationError = model.recommendationError,

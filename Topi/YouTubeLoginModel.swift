@@ -11,7 +11,6 @@ final class YouTubeLoginModel {
         case signedOut
         case signingIn
         case signedIn(AccountInfo)
-        case failed(String)
     }
 
     private(set) var state: State = .loading
@@ -64,7 +63,7 @@ final class YouTubeLoginModel {
         } catch {
             try? await store.clear()
             await client.updateAuth(.guest)
-            state = .failed("We couldn’t verify this YouTube account. Please try again.")
+            state = .signedOut
             TopiLog.auth.error("YouTube login verification failed: \(error.localizedDescription, privacy: .public)")
         }
     }
