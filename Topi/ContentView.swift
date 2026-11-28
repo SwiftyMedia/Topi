@@ -2,52 +2,87 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var selectedTab = AppTab.home
+    @State private var session = YouTubeAccountSession()
+    @State private var playerManager = TopiPlayerManager()
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            YouTubeLoginView()
-                .tabItem {
-                    Image(systemName: "house.fill")
-                }
-            .tag(AppTab.home)
+            Tab(value: AppTab.home) {
+                YouTubeLoginView()
+            } label: {
+                tabLabel("Home", systemImage: "house.fill")
+            }
 
-            YouTubeShortsView()
-            .tabItem {
-                Image(systemName: "play.rectangle.fill")
+            Tab(value: AppTab.shorts) {
+                YouTubeShortsView()
+            } label: {
+                tabLabel("Shorts", systemImage: "play.rectangle.fill")
             }
-            .tag(AppTab.shorts)
-
-            YouTubeSearchView()
-            .tabItem {
-                Image(systemName: "magnifyingglass")
-            }
-            .tag(AppTab.search)
-
-            NavigationStack {
-                EmptyTabView(title: "Subscriptions", systemImage: "bell.fill")
-            }
-            .tabItem {
-                Image(systemName: "bell.fill")
-            }
-            .tag(AppTab.subscriptions)
         }
         .tint(.primary)
+        .tabBarMinimizeBehavior(.never)
+        .tabViewBottomAccessory(isEnabled: playerManager.currentVideo != nil && !playerManager.isExpanded) {
+            MiniPlayerBar {
+                UIApplication.shared.sendAction(
+                    #selector(UIResponder.resignFirstResponder),
+                    to: nil,
+                    from: nil,
+                    for: nil
+                )
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    playerManager.isExpanded = true
+                }
+            }
+        }
+        .overlay {
+            if playerManager.isExpanded && playerManager.currentVideo != nil {
+                PersistentYouTubePlayerView {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                        playerManager.isExpanded = false
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .environment(session)
+        .environment(playerManager)
+        .task {
+            playerManager.attach(session: session)
+            await session.loadSavedSessionIfNeeded()
+        }
+        .sheet(isPresented: $session.isShowingAccountSheet) {
+            AccountSettingsView()
+                .environment(session)
+                .environment(playerManager)
+        }
+        .sheet(isPresented: $session.isShowingWebLogin, onDismiss: {
+            if case .signingIn = session.state {
+                session.cancelSignIn()
+            }
+        }) {
+            NavigationStack {
+                YouTubeLoginWebView { loginSession in
+                    Task { await session.finishLogin(with: loginSession) }
+                }
+                .ignoresSafeArea()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            session.cancelSignIn()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func tabLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.iconOnly)
     }
 }
 
 private enum AppTab: Hashable {
     case home
     case shorts
-    case search
-    case subscriptions
-}
-
-private struct EmptyTabView: View {
-    let title: String
-    let systemImage: String
-
-    var body: some View {
-        ContentUnavailableView(title, systemImage: systemImage)
-            .navigationTitle(title)
-    }
 }

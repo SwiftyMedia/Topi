@@ -19,12 +19,15 @@ enum MpvPlaybackState: Equatable {
 @Observable
 final class MpvPlayerController {
     private(set) var state: MpvPlaybackState = .idle
-    private(set) var isFullscreen = false
+    var onPlaybackEnded: (() -> Void)?
+
+    let glContext: EAGLContext = EAGLContext(api: .openGLES2)!
 
     private var handle: OpaquePointer?
     private var renderContext: OpaquePointer?
-    private var pendingURL: URL?
+    private var pendingTarget: String?
     private var isConfigured = false
+    private var eventTimer: Timer?
 
     func configure() {
         guard !isConfigured else { return }
@@ -52,13 +55,22 @@ final class MpvPlayerController {
             return
         }
 
-        if let pendingURL {
-            play(url: pendingURL)
+        eventTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollEvents()
+            }
+        }
+
+        attachRenderContext()
+
+        if let pendingTarget {
+            play(target: pendingTarget)
         }
     }
 
     func attachRenderContext() {
         guard renderContext == nil, let handle else { return }
+        EAGLContext.setCurrent(glContext)
 
         var initParams = mpv_opengl_init_params(
             get_proc_address: mpvGetProcAddress,
@@ -127,16 +139,19 @@ final class MpvPlayerController {
     }
 
     func play(url: URL) {
-        pendingURL = url
+        play(target: url.absoluteString)
+    }
+
+    func play(target: String) {
+        pendingTarget = target
         guard let handle else {
             state = .loading
             return
         }
 
         state = .loading
-        let urlString = url.absoluteString
         let result = "loadfile".withCString { loadfile in
-            urlString.withCString { cURL in
+            target.withCString { cURL in
                 "replace".withCString { replace in
                     var command: [UnsafePointer<CChar>?] = [loadfile, cURL, replace, nil]
                     return command.withUnsafeMutableBufferPointer { buffer in
@@ -148,7 +163,6 @@ final class MpvPlayerController {
         if result < 0 {
             state = .failed("MPV couldn’t load this video.")
             TopiLog.player.error("MPV loadfile failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
-        } else {
         }
     }
 
@@ -174,10 +188,6 @@ final class MpvPlayerController {
             TopiLog.player.error("MPV stop failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
         }
         state = .idle
-    }
-
-    func toggleFullscreen() {
-        isFullscreen.toggle()
     }
 
     private func setOption(_ name: String, value: String) {
@@ -214,15 +224,22 @@ final class MpvPlayerController {
             case MPV_EVENT_FILE_LOADED:
                 state = .playing
             case MPV_EVENT_END_FILE:
+                var isEOF = false
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
                     let reason = data.pointee.reason.rawValue
                     let error = data.pointee.error
-                    let errorText = String(cString: mpv_error_string(error))
-                    TopiLog.player.error(
-                        "MPV end-file reason=\(reason) error=\(error) detail=\(errorText, privacy: .public)"
-                    )
+                    isEOF = (reason == MPV_END_FILE_REASON_EOF.rawValue)
+                    if !isEOF && error != 0 {
+                        let errorText = String(cString: mpv_error_string(error))
+                        TopiLog.player.error(
+                            "MPV end-file reason=\(reason) error=\(error) detail=\(errorText, privacy: .public)"
+                        )
+                    }
                 }
                 state = .idle
+                if isEOF {
+                    onPlaybackEnded?()
+                }
             case MPV_EVENT_LOG_MESSAGE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
                     let prefix = data.pointee.prefix.map { String(cString: $0) } ?? ""
@@ -275,13 +292,20 @@ final class MpvGLView: GLKView, GLKViewDelegate {
 
     init(controller: MpvPlayerController) {
         self.controller = controller
-        let context = EAGLContext(api: .openGLES2)
-        super.init(frame: .zero, context: context ?? EAGLContext(api: .openGLES2)!)
+        super.init(frame: .zero, context: controller.glContext)
         delegate = self
         enableSetNeedsDisplay = false
         drawableColorFormat = .RGBA8888
         displayLink = CADisplayLink(target: self, selector: #selector(renderFrame))
         displayLink?.add(to: .main, forMode: .common)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let scale = window?.windowScene?.screen.nativeScale ?? traitCollection.displayScale
+        if scale > 0 {
+            contentScaleFactor = scale
+        }
     }
 
     @available(*, unavailable)

@@ -10,6 +10,11 @@ struct YouTubeShortsView: View {
             content
                 .navigationTitle("Shorts")
                 .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TopBarActionCluster()
+                    }
+                }
         }
         .task {
             if !model.shorts.isEmpty {

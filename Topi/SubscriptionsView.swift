@@ -1,0 +1,96 @@
+import SwiftUI
+import SwiftyTube
+
+struct SubscriptionsView: View {
+    @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @State private var model = SubscriptionsModel()
+
+    var body: some View {
+        content
+            .navigationTitle("Subscriptions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if session.isSignedIn && !model.videos.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            playerManager.playQueue(model.videos, startAt: 0)
+                        } label: {
+                            Label("Play All", systemImage: "play.fill")
+                        }
+                    }
+                }
+            }
+        .task(id: session.state) {
+            if session.isSignedIn {
+                await model.refresh(using: session)
+            } else {
+                model.clear()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch session.state {
+        case .loading, .signingIn:
+            ProgressView("Loading account…")
+        case .signedOut:
+            ContentUnavailableView {
+                Label("Sign in for Subscriptions", systemImage: "bell.fill")
+            } description: {
+                Text("Sign in with your YouTube account to see uploads from channels you follow.")
+            } actions: {
+                Button("Sign In") {
+                    session.requestSignIn()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        case .signedIn:
+            if model.isLoading && model.videos.isEmpty {
+                ProgressView("Loading subscriptions…")
+            } else if let errorMessage = model.errorMessage, model.videos.isEmpty {
+                ContentUnavailableView {
+                    Label("Couldn’t load subscriptions", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(errorMessage)
+                } actions: {
+                    Button("Try Again") {
+                        Task { await model.refresh(using: session) }
+                    }
+                }
+            } else if model.videos.isEmpty {
+                ContentUnavailableView(
+                    "No subscription videos",
+                    systemImage: "bell.slash",
+                    description: Text("New uploads from your subscribed channels will appear here.")
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 20) {
+                        ForEach(model.videos, id: \.videoId) { video in
+                            VideoRowView(video: video) {
+                                playerManager.playNow(video)
+                            }
+                            .onAppear {
+                                if video.videoId == model.videos.last?.videoId {
+                                    Task { await model.loadMore(using: session) }
+                                }
+                            }
+                        }
+
+                        if model.isLoadingMore {
+                            ProgressView()
+                                .padding(.vertical, 12)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 12)
+                }
+                .refreshable {
+                    await model.refresh(using: session)
+                }
+            }
+        }
+    }
+}

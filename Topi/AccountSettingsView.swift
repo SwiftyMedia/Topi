@@ -1,0 +1,197 @@
+import SwiftUI
+import SwiftyTube
+
+struct AccountSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @State private var settings = TopiSettings.shared
+    @State private var libraryModel = LibraryModel()
+    @State private var didClearCache = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                accountSection
+
+                Section("Library") {
+                    NavigationLink {
+                        HistoryListView(model: libraryModel, onPlayVideo: { video in
+                            dismiss()
+                            playerManager.playNow(video)
+                        })
+                    } label: {
+                        Label("Watch History", systemImage: "clock.arrow.circlepath")
+                    }
+
+                    NavigationLink {
+                        LikesListView(model: libraryModel, onPlayVideo: { video in
+                            dismiss()
+                            playerManager.playNow(video)
+                        })
+                    } label: {
+                        Label("Liked Videos", systemImage: "hand.thumbsup")
+                    }
+                }
+
+                Section("Playback") {
+                    Picker(selection: $settings.videoQuality) {
+                        ForEach(TopiVideoQuality.allCases) { quality in
+                            Text(quality.rawValue).tag(quality)
+                        }
+                    } label: {
+                        Label("Video Quality", systemImage: "sparkles.tv")
+                    }
+
+                    Toggle(isOn: $settings.autoplayQueue) {
+                        Label("Autoplay Queue", systemImage: "infinity")
+                    }
+
+                    Toggle(isOn: $settings.saveWatchHistory) {
+                        Label("Save Watch History", systemImage: "clock")
+                    }
+                }
+
+                Section("Data & Cache") {
+                    Button(role: .destructive) {
+                        session.clearLocalHistory()
+                    } label: {
+                        HStack {
+                            Label("Clear Local Watch History", systemImage: "trash")
+                            Spacer()
+                            if !session.localHistory.isEmpty {
+                                Text("\(session.localHistory.count)")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(session.localHistory.isEmpty)
+
+                    Button {
+                        Task {
+                            await StreamCache.shared.clear()
+                            didClearCache = true
+                        }
+                    } label: {
+                        HStack {
+                            Label("Clear Stream Cache", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if didClearCache {
+                                Text("Cleared")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section("About") {
+                    HStack {
+                        Label("Topi", systemImage: "play.circle")
+                        Spacer()
+                        Text(appVersion)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Account")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .task(id: session.state) {
+            if session.isSignedIn {
+                async let h: () = libraryModel.refreshHistory(using: session)
+                async let l: () = libraryModel.refreshLikes(using: session)
+                _ = await (h, l)
+            } else {
+                libraryModel.clearRemote()
+            }
+        }
+    }
+
+    private var accountSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                accountAvatar
+                    .frame(width: 52, height: 52)
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.account?.name ?? "Guest")
+                        .font(.headline)
+                        .lineLimit(1)
+
+                    if let subtitle = accountSubtitle {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if !session.isSignedIn {
+                        Text("Not signed in")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if session.isSignedIn {
+                    Button("Logout") {
+                        Task { await session.signOut() }
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button("Login") {
+                        session.requestSignIn()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var accountAvatar: some View {
+        if let thumbnailUrl = session.account?.thumbnailUrl,
+           let url = URL(string: thumbnailUrl) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallbackAvatar
+                }
+            }
+        } else {
+            fallbackAvatar
+        }
+    }
+
+    private var fallbackAvatar: some View {
+        Circle()
+            .fill(.quaternary)
+            .overlay {
+                Image(systemName: "person.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+    }
+
+    private var accountSubtitle: String? {
+        guard let account = session.account else { return nil }
+        if let handle = account.channelHandle, !handle.isEmpty { return handle }
+        if let email = account.email, !email.isEmpty { return email }
+        return nil
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+}

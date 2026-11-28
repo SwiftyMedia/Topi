@@ -6,4 +6,7 @@ enum TopiLog {
     static let search = Logger(subsystem: "com.topi.app", category: "Search")
     static let shorts = Logger(subsystem: "com.topi.app", category: "Shorts")
     static let player = Logger(subsystem: "com.topi.app", category: "Player")
+    static let subscriptions = Logger(subsystem: "com.topi.app", category: "Subscriptions")
+    static let library = Logger(subsystem: "com.topi.app", category: "Library")
+    static let queue = Logger(subsystem: "com.topi.app", category: "Queue")
 }

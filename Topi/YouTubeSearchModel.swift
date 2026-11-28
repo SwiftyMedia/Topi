@@ -11,10 +11,7 @@ final class YouTubeSearchModel {
     private(set) var errorMessage: String?
     private(set) var hasSearched = false
 
-    private let client = InnerTubeClient(config: .youtube)
-    private let store = YouTubeAuthStore()
-
-    func search(query: String) async {
+    func search(query: String, using session: YouTubeAccountSession) async {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !isLoading else { return }
 
@@ -24,8 +21,7 @@ final class YouTubeSearchModel {
         defer { isLoading = false }
 
         do {
-            await client.loadState(from: store)
-            let response = try await client.search(
+            let response = try await session.client.search(
                 query: query,
                 params: YouTubeSearchFilter.video.rawValue,
                 client: .web

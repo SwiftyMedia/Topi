@@ -3,12 +3,59 @@ import Observation
 import OSLog
 import SwiftyTube
 
+enum YouTubeStreamTarget {
+    static func resolve(
+        videoId: String,
+        using client: InnerTubeClient,
+        quality: VideoQuality,
+        resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
+    ) async throws -> String {
+        var request = StreamResolveRequest(
+            videoId: videoId,
+            chain: ClientFallbackChain.youtube,
+            options: .default,
+            policy: .playback
+        )
+        request.options.videoQuality = quality
+        request.options.preferVideo = true
+
+        var providers = StreamResolveProviders.live
+        providers.poTokenProvider = { id in
+            try? await PoTokenGenerator.shared.generate(videoId: id, sessionId: nil)
+        }
+        providers.resolvedFormatHandler = resolvedFormatHandler
+
+        let videoStream = try await StreamFallback.resolveVideo(
+            request,
+            using: client,
+            providers: providers
+        )
+        let target: String
+        switch videoStream {
+        case .muxed(let url):
+            target = url
+        case .split(let videoURL, let audioURL, let duration):
+            target = StreamFallback.combineVideoAndAudio(
+                videoURL: videoURL,
+                audioURL: audioURL,
+                duration: duration
+            )
+        case .hls(let url):
+            target = url
+        }
+        guard !target.isEmpty else {
+            throw YouTubePlayerError.invalidStreamURL
+        }
+        return target
+    }
+}
+
 @MainActor
 @Observable
 final class YouTubePlayerModel {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
-    private(set) var streamURL: URL?
+    private(set) var streamTarget: String?
 
     private let video: YouTubeVideo
     private let client = InnerTubeClient(config: .youtube)
@@ -22,9 +69,9 @@ final class YouTubePlayerModel {
         guard !isLoading else { return }
         if forceRefresh {
             await StreamCache.shared.remove(videoId: video.videoId)
-            streamURL = nil
+            streamTarget = nil
         }
-        guard streamURL == nil else { return }
+        guard streamTarget == nil else { return }
 
         isLoading = true
         errorMessage = nil
@@ -33,35 +80,11 @@ final class YouTubePlayerModel {
         await client.loadState(from: store)
         for attempt in 1...2 {
             do {
-                var request = StreamResolveRequest(
+                streamTarget = try await YouTubeStreamTarget.resolve(
                     videoId: video.videoId,
-                    chain: ClientFallbackChain.youtube,
-                    options: .default,
-                    policy: .playback
-                )
-                request.options.videoQuality = .p720
-                request.options.preferVideo = true
-                var providers = StreamResolveProviders.live
-                providers.poTokenProvider = { videoId in
-                    do {
-                        return try await PoTokenGenerator.shared.generate(
-                            videoId: videoId,
-                            sessionId: nil
-                        )
-                    } catch {
-                        return nil
-                    }
-                }
-
-                let result = try await StreamFallback.resolveFirstValid(
-                    request,
                     using: client,
-                    providers: providers
+                    quality: TopiSettings.shared.videoQuality.swiftyTubeQuality
                 )
-                guard let url = URL(string: result.streamUrl) else {
-                    throw YouTubePlayerError.invalidStreamURL
-                }
-                streamURL = url
                 return
             } catch {
                 if attempt == 1 {
