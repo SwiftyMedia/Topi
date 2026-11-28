@@ -6,24 +6,13 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176130BACAC100D2948E /* SwiftyTube */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		1406174E30BACAC100D2948E /* Topi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Topi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
-
-/* Begin XCLocalSwiftPackageReference section */
-		1406176030BACAC100D2948E /* SwiftyTube */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../SwiftyTube;
-		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		1406176130BACAC100D2948E /* SwiftyTube */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 1406176030BACAC100D2948E /* SwiftyTube */;
-			productName = SwiftyTube;
-		};
-/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		1406175030BACAC100D2948E /* Topi */ = {
@@ -38,6 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,7 +101,7 @@
 			mainGroup = 1406174530BACAC100D2948E;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				1406176030BACAC100D2948E /* SwiftyTube */,
+				1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 1406174F30BACAC100D2948E /* Products */;
@@ -347,6 +337,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../SwiftyTube;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1406176130BACAC100D2948E /* SwiftyTube */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */;
+			productName = SwiftyTube;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 1406174630BACAC100D2948E /* Project object */;
 }

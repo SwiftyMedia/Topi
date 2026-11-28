@@ -2,4 +2,5 @@ import OSLog
 
 enum TopiLog {
     static let auth = Logger(subsystem: "com.topi.app", category: "Auth")
+    static let home = Logger(subsystem: "com.topi.app", category: "Home")
 }

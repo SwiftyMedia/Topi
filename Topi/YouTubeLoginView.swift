@@ -8,31 +8,20 @@ struct YouTubeLoginView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                switch model.state {
-                case .loading:
-                    ProgressView("Checking YouTube…")
-                case .signedOut, .failed:
-                    signedOutView
-                case .signingIn:
-                    ProgressView("Signing in…")
-                case .signedIn:
-                    Color.clear
+            VStack(spacing: 0) {
+                HStack(alignment: .center) {
+                    Text("Home")
+                        .font(.largeTitle)
+                        .fontWeight(.bold)
+                    Spacer()
+                    accountButton
                 }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+
+                homeView
             }
-            .toolbar {
-                if case .signedIn(let account) = model.state {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button("Sign Out", role: .destructive) {
-                                Task { await model.signOut() }
-                            }
-                        } label: {
-                            accountAvatar(account)
-                        }
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
         }
         .task {
             await model.loadSavedSession()
@@ -55,22 +44,62 @@ struct YouTubeLoginView: View {
         }
     }
 
-    private var signedOutView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: 52))
-            Text("Sign in to YouTube")
-                .font(.title2.weight(.semibold))
-            Text("Sign in with Google to access your YouTube account.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button("Continue with Google") {
+    @ViewBuilder
+    private var homeView: some View {
+        switch model.state {
+        case .loading, .signingIn:
+            ProgressView("Loading YouTube…")
+        case .signedOut, .signedIn, .failed:
+            if model.isLoadingRecommendations && model.recommendations.isEmpty {
+                ProgressView("Loading recommendations…")
+            } else if let recommendationError = model.recommendationError,
+                      model.recommendations.isEmpty {
+                ContentUnavailableView {
+                    Label("Couldn’t load recommendations", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(recommendationError)
+                } actions: {
+                    Button("Try Again") {
+                        Task { await model.refreshHome() }
+                    }
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 20) {
+                        ForEach(model.recommendations, id: \.videoId) { video in
+                            YouTubeRecommendationRow(video: video)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 12)
+                }
+                .refreshable {
+                    await model.refreshHome()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var accountButton: some View {
+        switch model.state {
+        case .signedIn(let account):
+            Menu {
+                Button("Sign Out", role: .destructive) {
+                    Task { await model.signOut() }
+                }
+            } label: {
+                accountAvatar(account)
+            }
+        default:
+            Button {
                 model.beginLogin()
                 isShowingWebLogin = true
+            } label: {
+                fallbackAvatar
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
         }
-        .padding(24)
     }
 
     private func accountAvatar(_ account: AccountInfo) -> some View {
@@ -99,6 +128,44 @@ struct YouTubeLoginView: View {
                 Image(systemName: "person.fill")
                     .foregroundStyle(.secondary)
             }
+    }
+}
+
+private struct YouTubeRecommendationRow: View {
+    let video: YouTubeVideo
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AsyncImage(url: thumbnailURL) { phase in
+                if let image = phase.image {
+                    image
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .overlay { Image(systemName: "play.rectangle") }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 210)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            Text(video.title.isEmpty ? "Untitled video" : video.title)
+                .font(.headline)
+                .lineLimit(2)
+            if let channelTitle = video.channelTitle {
+                Text(channelTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var thumbnailURL: URL? {
+        guard let thumbnailURL = video.thumbnailURL else { return nil }
+        return URL(string: thumbnailURL)
     }
 }
 
