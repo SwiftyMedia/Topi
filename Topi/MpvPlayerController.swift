@@ -1,0 +1,297 @@
+import GLKit
+import Libmpv
+import Observation
+import OpenGLES
+import OSLog
+import SwiftUI
+import Darwin
+
+enum MpvPlaybackState: Equatable {
+    case idle
+    case loading
+    case buffering
+    case playing
+    case paused
+    case failed(String)
+}
+
+@MainActor
+@Observable
+final class MpvPlayerController {
+    private(set) var state: MpvPlaybackState = .idle
+    private(set) var isFullscreen = false
+
+    private var handle: OpaquePointer?
+    private var renderContext: OpaquePointer?
+    private var pendingURL: URL?
+    private var isConfigured = false
+
+    func configure() {
+        guard !isConfigured else { return }
+        isConfigured = true
+        guard let handle = mpv_create() else {
+            state = .failed("Couldn’t create the MPV player.")
+            return
+        }
+        self.handle = handle
+
+        setOption("vo", value: "libmpv")
+        setOption("gpu-api", value: "opengl")
+        setOption("hwdec", value: "no")
+        setOption("audio-client-name", value: "Topi")
+        setOption("terminal", value: "no")
+        setOption("input-default-bindings", value: "no")
+        setOption("input-cursor", value: "no")
+        setOption("osd-level", value: "0")
+        _ = mpv_request_log_messages(handle, "error")
+
+        let initializeResult = mpv_initialize(handle)
+        guard initializeResult >= 0 else {
+            state = .failed("Couldn’t initialize the MPV player.")
+            return
+        }
+
+        if let pendingURL {
+            play(url: pendingURL)
+        }
+    }
+
+    func attachRenderContext() {
+        guard renderContext == nil, let handle else { return }
+
+        var initParams = mpv_opengl_init_params(
+            get_proc_address: mpvGetProcAddress,
+            get_proc_address_ctx: nil
+        )
+        var context: OpaquePointer?
+        let result = "opengl".withCString { apiType in
+            withUnsafeMutablePointer(to: &initParams) { initPointer in
+                var parameters = [
+                    mpv_render_param(
+                        type: MPV_RENDER_PARAM_API_TYPE,
+                        data: UnsafeMutableRawPointer(mutating: apiType)
+                    ),
+                    mpv_render_param(
+                        type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                        data: UnsafeMutableRawPointer(initPointer)
+                    ),
+                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
+                ]
+                return mpv_render_context_create(&context, handle, &parameters)
+            }
+        }
+        guard result >= 0 else {
+            state = .failed("Couldn’t create the MPV renderer.")
+            TopiLog.player.error("MPV renderer creation failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
+            return
+        }
+        renderContext = context
+    }
+
+    func render(width: Int, height: Int, framebuffer framebufferID: Int32) {
+        guard let renderContext, width > 0, height > 0 else { return }
+
+        let targetFramebuffer = framebufferID
+        var framebuffer = mpv_opengl_fbo(
+            fbo: targetFramebuffer,
+            w: Int32(width),
+            h: Int32(height),
+            internal_format: 0
+        )
+        var flipY: Int32 = 1
+        withUnsafeMutablePointer(to: &framebuffer) { framebufferPointer in
+            withUnsafeMutablePointer(to: &flipY) { flipPointer in
+                var parameters = [
+                    mpv_render_param(
+                        type: MPV_RENDER_PARAM_OPENGL_FBO,
+                        data: UnsafeMutableRawPointer(framebufferPointer)
+                    ),
+                    mpv_render_param(
+                        type: MPV_RENDER_PARAM_FLIP_Y,
+                        data: UnsafeMutableRawPointer(flipPointer)
+                    ),
+                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
+                ]
+                let updateFlags = mpv_render_context_update(renderContext)
+                let renderResult = mpv_render_context_render(renderContext, &parameters)
+                if renderResult < 0 {
+                    TopiLog.player.error(
+                        "MPV render failed size=\(width)x\(height) fbo=\(targetFramebuffer) flags=\(updateFlags) result=\(renderResult)"
+                    )
+                }
+                mpv_render_context_report_swap(renderContext)
+            }
+        }
+        pollEvents()
+    }
+
+    func play(url: URL) {
+        pendingURL = url
+        guard let handle else {
+            state = .loading
+            return
+        }
+
+        state = .loading
+        let urlString = url.absoluteString
+        let result = "loadfile".withCString { loadfile in
+            urlString.withCString { cURL in
+                "replace".withCString { replace in
+                    var command: [UnsafePointer<CChar>?] = [loadfile, cURL, replace, nil]
+                    return command.withUnsafeMutableBufferPointer { buffer in
+                        mpv_command(handle, buffer.baseAddress)
+                    }
+                }
+            }
+        }
+        if result < 0 {
+            state = .failed("MPV couldn’t load this video.")
+            TopiLog.player.error("MPV loadfile failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
+        } else {
+        }
+    }
+
+    func pause() {
+        setProperty("pause", value: "yes")
+        state = .paused
+    }
+
+    func resume() {
+        setProperty("pause", value: "no")
+        state = .playing
+    }
+
+    func stop() {
+        guard let handle else { return }
+        let result = "stop".withCString { command in
+            var arguments: [UnsafePointer<CChar>?] = [command, nil]
+            return arguments.withUnsafeMutableBufferPointer { buffer in
+                mpv_command(handle, buffer.baseAddress)
+            }
+        }
+        if result < 0 {
+            TopiLog.player.error("MPV stop failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
+        }
+        state = .idle
+    }
+
+    func toggleFullscreen() {
+        isFullscreen.toggle()
+    }
+
+    private func setOption(_ name: String, value: String) {
+        guard let handle else { return }
+        name.withCString { cName in
+            value.withCString { cValue in
+                _ = mpv_set_option_string(handle, cName, cValue)
+            }
+        }
+    }
+
+    private func setProperty(_ name: String, value: String) {
+        guard let handle else { return }
+        name.withCString { cName in
+            value.withCString { cValue in
+                _ = mpv_set_property_string(handle, cName, cValue)
+            }
+        }
+    }
+
+    private func pollEvents() {
+        guard let handle else { return }
+        while let event = mpv_wait_event(handle, 0), event.pointee.event_id != MPV_EVENT_NONE {
+            switch event.pointee.event_id {
+            case MPV_EVENT_START_FILE:
+                state = .loading
+            case MPV_EVENT_FILE_LOADED:
+                state = .playing
+            case MPV_EVENT_END_FILE:
+                if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
+                    let reason = data.pointee.reason.rawValue
+                    let error = data.pointee.error
+                    let errorText = String(cString: mpv_error_string(error))
+                    TopiLog.player.error(
+                        "MPV end-file reason=\(reason) error=\(error) detail=\(errorText, privacy: .public)"
+                    )
+                }
+                state = .idle
+            case MPV_EVENT_LOG_MESSAGE:
+                if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
+                    let prefix = data.pointee.prefix.map { String(cString: $0) } ?? ""
+                    let level = data.pointee.level.map { String(cString: $0) } ?? ""
+                    let message = data.pointee.text.map { String(cString: $0) } ?? ""
+                    let logMessage = "MPV [\(level)] \(prefix): \(message)"
+                    if level == "error" || level == "fatal" {
+                        TopiLog.player.error("\(logMessage, privacy: .public)")
+                    }
+                }
+            case MPV_EVENT_SHUTDOWN:
+                state = .idle
+            default:
+                break
+            }
+        }
+    }
+}
+
+private let mpvGetProcAddress: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? = { _, name in
+    guard let name else { return nil }
+    return dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)
+}
+
+struct MpvPlayerView: UIViewRepresentable {
+    let controller: MpvPlayerController
+
+    func makeUIView(context: Context) -> MpvGLView {
+        let view = MpvGLView(controller: controller)
+        if let glContext = view.context as EAGLContext? {
+            EAGLContext.setCurrent(glContext)
+        }
+        controller.configure()
+        controller.attachRenderContext()
+        return view
+    }
+
+    func updateUIView(_ view: MpvGLView, context: Context) {}
+}
+
+final class MpvGLView: GLKView, GLKViewDelegate {
+    private let controller: MpvPlayerController
+    private var displayLink: CADisplayLink?
+
+    init(controller: MpvPlayerController) {
+        self.controller = controller
+        let context = EAGLContext(api: .openGLES2)
+        super.init(frame: .zero, context: context ?? EAGLContext(api: .openGLES2)!)
+        delegate = self
+        enableSetNeedsDisplay = false
+        drawableColorFormat = .RGBA8888
+        displayLink = CADisplayLink(target: self, selector: #selector(renderFrame))
+        displayLink?.add(to: .main, forMode: .common)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    deinit {
+        displayLink?.invalidate()
+    }
+
+    @objc private func renderFrame() {
+        display()
+    }
+
+    func glkView(_ view: GLKView, drawIn rect: CGRect) {
+        guard let context = view.context as EAGLContext? else { return }
+        EAGLContext.setCurrent(context)
+        var framebuffer: Int32 = 0
+        glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
+        controller.render(
+            width: Int(view.drawableWidth),
+            height: Int(view.drawableHeight),
+            framebuffer: framebuffer
+        )
+    }
+}

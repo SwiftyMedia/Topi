@@ -3,6 +3,7 @@ import SwiftyTube
 
 struct YouTubeShortsView: View {
     @State private var model = YouTubeShortsModel()
+    @State private var selectedIndex: Int?
 
     var body: some View {
         NavigationStack {
@@ -13,6 +14,22 @@ struct YouTubeShortsView: View {
         .task {
             await model.load()
         }
+        .fullScreenCover(isPresented: selectedIndexBinding) {
+            if let selectedIndex {
+                YouTubeShortsPlayerView(videos: model.shorts, startIndex: selectedIndex)
+            }
+        }
+    }
+
+    private var selectedIndexBinding: Binding<Bool> {
+        Binding(
+            get: { selectedIndex != nil },
+            set: { isPresented in
+                if !isPresented {
+                    selectedIndex = nil
+                }
+            }
+        )
     }
 
     @ViewBuilder
@@ -32,8 +49,10 @@ struct YouTubeShortsView: View {
         } else {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 16) {
-                    ForEach(model.shorts, id: \.videoId) { video in
-                        YouTubeShortCard(video: video)
+                    ForEach(Array(model.shorts.enumerated()), id: \.element.videoId) { index, video in
+                        YouTubeShortCard(video: video) {
+                            selectedIndex = index
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -48,9 +67,11 @@ struct YouTubeShortsView: View {
 
 private struct YouTubeShortCard: View {
     let video: YouTubeVideo
+    let onSelect: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        Button(action: onSelect) {
+            ZStack(alignment: .bottomLeading) {
             AsyncImage(url: thumbnailURL) { phase in
                 if let image = phase.image {
                     image
@@ -84,7 +105,9 @@ private struct YouTubeShortCard: View {
             }
             .foregroundStyle(.white)
             .padding(16)
+            }
         }
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .frame(height: 560)
         .clipShape(RoundedRectangle(cornerRadius: 16))

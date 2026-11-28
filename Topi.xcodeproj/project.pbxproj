@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176130BACAC100D2948E /* SwiftyTube */; };
+		1406177330BACB4E00D2948E /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176230BACAC100D2948E /* MPVKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,6 +28,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1406177330BACB4E00D2948E /* MPVKit in Frameworks */,
 				1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -70,6 +72,7 @@
 			);
 			name = Topi;
 			packageProductDependencies = (
+				1406176230BACAC100D2948E /* MPVKit */,
 				1406176130BACAC100D2948E /* SwiftyTube */,
 			);
 			productName = Topi;
@@ -101,6 +104,7 @@
 			mainGroup = 1406174530BACAC100D2948E;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */,
 				1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -345,11 +349,27 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		1406176130BACAC100D2948E /* SwiftyTube */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */;
 			productName = SwiftyTube;
+		};
+		1406176230BACAC100D2948E /* MPVKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */;
+			productName = MPVKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -21,15 +21,11 @@ final class YouTubeShortsModel {
 
         do {
             await client.loadState(from: store)
-            let auth = await client.currentAuth()
-            let mode = auth.cookies.isEmpty ? "guest" : "authenticated"
-            TopiLog.shorts.notice("Loading personalized Shorts mode=\(mode) client=WEB")
             let videos = try await fetchShorts()
             shorts = videos.filter(\.isShort)
             if shorts.isEmpty {
                 shorts = videos
             }
-            TopiLog.shorts.notice("Loaded Shorts source videos=\(videos.count) selected=\(self.shorts.count)")
         } catch {
             errorMessage = "Shorts are unavailable right now."
             TopiLog.shorts.error("Shorts feed failed: \(error.localizedDescription, privacy: .public)")
@@ -43,18 +39,14 @@ final class YouTubeShortsModel {
         )
         let homeShorts = YouTubeFeedParser.videos(in: home).filter(\.isShort)
         if !homeShorts.isEmpty {
-            TopiLog.shorts.notice("Using personalized Home Shorts count=\(homeShorts.count)")
             return homeShorts
         }
-
-        TopiLog.shorts.notice("Personalized Home had no Shorts; using authenticated search")
 
         let response = try await client.search(
             query: "#shorts",
             params: YouTubeSearchFilter.video.rawValue,
             client: .web
         )
-        TopiLog.shorts.notice("Shorts search fallback succeeded")
         return YouTubeFeedParser.videos(in: response)
     }
 }

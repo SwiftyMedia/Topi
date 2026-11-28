@@ -5,6 +5,7 @@ import WebKit
 struct YouTubeLoginView: View {
     @State private var model = YouTubeLoginModel()
     @State private var isShowingWebLogin = false
+    @State private var selectedVideo: YouTubeVideo?
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,22 @@ struct YouTubeLoginView: View {
                 }
             }
         }
+        .sheet(isPresented: selectedVideoBinding) {
+            if let selectedVideo {
+                YouTubePlayerView(video: selectedVideo)
+            }
+        }
+    }
+
+    private var selectedVideoBinding: Binding<Bool> {
+        Binding(
+            get: { selectedVideo != nil },
+            set: { isPresented in
+                if !isPresented {
+                    selectedVideo = nil
+                }
+            }
+        )
     }
 
     @ViewBuilder
@@ -67,7 +84,9 @@ struct YouTubeLoginView: View {
                 ScrollView {
                     LazyVStack(spacing: 20) {
                         ForEach(model.recommendations, id: \.videoId) { video in
-                            YouTubeRecommendationRow(video: video)
+                            YouTubeRecommendationRow(video: video) {
+                                selectedVideo = video
+                            }
                         }
                     }
                     .padding(.horizontal)
@@ -133,9 +152,11 @@ struct YouTubeLoginView: View {
 
 private struct YouTubeRecommendationRow: View {
     let video: YouTubeVideo
+    let onSelect: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 8) {
             AsyncImage(url: thumbnailURL) { phase in
                 if let image = phase.image {
                     image
@@ -159,7 +180,9 @@ private struct YouTubeRecommendationRow: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            }
         }
+        .buttonStyle(.plain)
         .contentShape(Rectangle())
     }
 

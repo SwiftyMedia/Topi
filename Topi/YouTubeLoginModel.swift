@@ -32,13 +32,11 @@ final class YouTubeLoginModel {
         do {
             await client.loadState(from: store)
             guard await client.currentAuth() != .guest else {
-                TopiLog.home.notice("Saved session is guest; loading public recommendations")
                 state = .signedOut
                 await refreshHome()
                 return
             }
             try await verifyAccount()
-            TopiLog.home.notice("Saved session verified; loading personalized recommendations")
             await refreshHome()
         } catch {
             await client.updateAuth(.guest)
@@ -59,7 +57,6 @@ final class YouTubeLoginModel {
             await client.updateAuth(auth)
             try await verifyAccount()
             await refreshHome()
-            TopiLog.auth.notice("YouTube login completed")
         } catch {
             try? await store.clear()
             await client.updateAuth(.guest)
@@ -89,9 +86,6 @@ final class YouTubeLoginModel {
         defer { isLoadingRecommendations = false }
 
         do {
-            let auth = await client.currentAuth()
-            let mode = auth.cookies.isEmpty ? "guest" : "authenticated"
-            TopiLog.home.notice("Fetching home feed browseId=\(YouTubeFeeds.home) mode=\(mode) client=WEB")
             let response = try await client.browse(
                 browseId: YouTubeFeeds.home,
                 client: .web
@@ -100,19 +94,6 @@ final class YouTubeLoginModel {
             let shelves = YouTubeFeedParser.shelves(in: response)
             let shelfVideos = shelves.flatMap(\.videos)
             recommendations = parsedVideos.isEmpty ? shelfVideos : parsedVideos
-            let responseKeys = response.keys.sorted().joined(separator: ",")
-            let shelfTitles = shelves.compactMap(\.title).joined(separator: " | ")
-            let diagnostics =
-                "Home feed response keys=[\(responseKeys)] shelves=\(shelves.count) "
-                    + "videos=\(parsedVideos.count) shelfVideos=\(shelfVideos.count) "
-                    + "selected=\(recommendations.count)"
-            TopiLog.home.notice("\(diagnostics, privacy: .public)")
-            if !shelfTitles.isEmpty {
-                TopiLog.home.debug("Home feed shelf titles=\(shelfTitles)")
-            }
-            if let first = recommendations.first {
-                TopiLog.home.debug("First recommendation id=\(first.videoId) title=\(first.title)")
-            }
         } catch {
             recommendationError = "Recommendations are unavailable right now."
             TopiLog.home.error("YouTube home feed failed: \(error.localizedDescription, privacy: .public)")
