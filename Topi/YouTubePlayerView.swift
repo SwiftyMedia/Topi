@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftyTube
+import UIKit
 
 struct YouTubePlayerView: View {
     let video: YouTubeVideo
@@ -52,7 +53,7 @@ struct YouTubePlayerView: View {
                     Text(errorMessage)
                 } actions: {
                     Button("Try Again") {
-                        Task { await model.load() }
+                        Task { await model.retry() }
                     }
                 }
                 .foregroundStyle(.white)
@@ -61,8 +62,20 @@ struct YouTubePlayerView: View {
         .task {
             await model.load()
         }
+        .onChange(of: player.state) { _, state in
+            guard case .failed = state else { return }
+            Task {
+                await model.retry()
+            }
+        }
         .fullScreenCover(isPresented: $isFullscreen) {
             YouTubePlayerView(video: video, isShort: isShort, allowsFullscreen: false)
+                .onAppear {
+                    TopiOrientation.setLandscape()
+                }
+                .onDisappear {
+                    TopiOrientation.setPortrait()
+                }
         }
     }
 
@@ -88,12 +101,25 @@ struct YouTubePlayerView: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                     }
                 }
+                if case .failed = player.state {
+                    Button {
+                        Task { await model.retry() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
                 Spacer()
                 if case .buffering = player.state {
                     ProgressView()
                 }
             }
             .font(.title3)
+            if case .loading = player.state {
+                ProgressView("Loading…")
+            }
+            if case .buffering = player.state {
+                ProgressView("Buffering…")
+            }
         }
         .foregroundStyle(.white)
         .padding()
@@ -107,7 +133,7 @@ struct YouTubeShortsPlayerView: View {
     let startIndex: Int
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedIndex: Int
+    @State private var selectedIndex: Int?
 
     init(videos: [YouTubeVideo], startIndex: Int) {
         self.videos = videos
@@ -116,14 +142,56 @@ struct YouTubeShortsPlayerView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedIndex) {
-            ForEach(Array(videos.enumerated()), id: \.element.videoId) { index, video in
+        ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(videos.enumerated()), id: \.element.videoId) { index, video in
                 YouTubePlayerView(video: video, isShort: true)
-                    .tag(index)
                     .ignoresSafeArea()
+                    .containerRelativeFrame(.vertical)
+                    .id(index)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $selectedIndex)
+        .background(.black)
+        .onChange(of: selectedIndex) { _, index in
+            preloadAround(index)
+        }
+        .onAppear {
+            TopiOrientation.setPortrait()
+        }
+        .onDisappear {
+            TopiOrientation.setPortrait()
+        }
+    }
+
+    private func preloadAround(_ index: Int?) {
+        guard let index else { return }
+        let indexes = [index - 1, index + 1].filter { videos.indices.contains($0) }
+        for preloadIndex in indexes {
+            let preloadVideo = videos[preloadIndex]
+            Task {
+                let model = YouTubePlayerModel(video: preloadVideo)
+                await model.load()
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(.black)
+    }
+}
+
+enum TopiOrientation {
+    static func setLandscape() {
+        set(.landscapeRight)
+    }
+
+    static func setPortrait() {
+        set(.portrait)
+    }
+
+    private static func set(_ orientation: UIDeviceOrientation) {
+        UIDevice.current.setValue(orientation.rawValue, forKey: "orientation")
+        UIViewController.attemptRotationToDeviceOrientation()
     }
 }

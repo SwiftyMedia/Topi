@@ -18,51 +18,66 @@ final class YouTubePlayerModel {
         self.video = video
     }
 
-    func load() async {
-        guard !isLoading, streamURL == nil else { return }
+    func load(forceRefresh: Bool = false) async {
+        guard !isLoading else { return }
+        if forceRefresh {
+            await StreamCache.shared.remove(videoId: video.videoId)
+            streamURL = nil
+        }
+        guard streamURL == nil else { return }
+
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
-        do {
-            await client.loadState(from: store)
-            var request = StreamResolveRequest(
-                videoId: video.videoId,
-                chain: ClientFallbackChain.youtube,
-                options: .default,
-                policy: .playback
-            )
-            request.options.videoQuality = .p720
-            request.options.preferVideo = true
-            var providers = StreamResolveProviders.live
-            providers.poTokenProvider = { videoId in
-                do {
-                    let result = try await PoTokenGenerator.shared.generate(
-                        videoId: videoId,
-                        sessionId: nil
-                    )
-                    return result
-                } catch {
-                    TopiLog.player.error(
-                        "PoToken unavailable: \(error.localizedDescription, privacy: .public)"
-                    )
-                    return nil
+        await client.loadState(from: store)
+        for attempt in 1...2 {
+            do {
+                var request = StreamResolveRequest(
+                    videoId: video.videoId,
+                    chain: ClientFallbackChain.youtube,
+                    options: .default,
+                    policy: .playback
+                )
+                request.options.videoQuality = .p720
+                request.options.preferVideo = true
+                var providers = StreamResolveProviders.live
+                providers.poTokenProvider = { videoId in
+                    do {
+                        return try await PoTokenGenerator.shared.generate(
+                            videoId: videoId,
+                            sessionId: nil
+                        )
+                    } catch {
+                        return nil
+                    }
                 }
-            }
 
-            let result = try await StreamFallback.resolveFirstValid(
-                request,
-                using: client,
-                providers: providers
-            )
-            guard let url = URL(string: result.streamUrl) else {
-                throw YouTubePlayerError.invalidStreamURL
+                let result = try await StreamFallback.resolveFirstValid(
+                    request,
+                    using: client,
+                    providers: providers
+                )
+                guard let url = URL(string: result.streamUrl) else {
+                    throw YouTubePlayerError.invalidStreamURL
+                }
+                streamURL = url
+                return
+            } catch {
+                if attempt == 1 {
+                    await StreamCache.shared.remove(videoId: video.videoId)
+                    continue
+                }
+                errorMessage = "This video couldn’t be played right now."
+                TopiLog.player.error(
+                    "Stream resolution failed after retry: \(error.localizedDescription, privacy: .public)"
+                )
             }
-            streamURL = url
-        } catch {
-            errorMessage = "This video couldn’t be played right now."
-            TopiLog.player.error("Stream resolution failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    func retry() async {
+        await load(forceRefresh: true)
     }
 }
 

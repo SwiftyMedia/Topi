@@ -44,6 +44,7 @@ final class MpvPlayerController {
         setOption("input-cursor", value: "no")
         setOption("osd-level", value: "0")
         _ = mpv_request_log_messages(handle, "error")
+        observeProperty("paused-for-cache", format: MPV_FORMAT_FLAG, id: 1)
 
         let initializeResult = mpv_initialize(handle)
         guard initializeResult >= 0 else {
@@ -197,6 +198,13 @@ final class MpvPlayerController {
         }
     }
 
+    private func observeProperty(_ name: String, format: mpv_format, id: UInt64) {
+        guard let handle else { return }
+        name.withCString { cName in
+            _ = mpv_observe_property(handle, id, cName, format)
+        }
+    }
+
     private func pollEvents() {
         guard let handle else { return }
         while let event = mpv_wait_event(handle, 0), event.pointee.event_id != MPV_EVENT_NONE {
@@ -224,6 +232,12 @@ final class MpvPlayerController {
                     if level == "error" || level == "fatal" {
                         TopiLog.player.error("\(logMessage, privacy: .public)")
                     }
+                }
+            case MPV_EVENT_PROPERTY_CHANGE:
+                if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_property.self),
+                   event.pointee.reply_userdata == 1,
+                   let value = data.pointee.data?.assumingMemoryBound(to: Int32.self).pointee {
+                    state = value != 0 ? .buffering : .playing
                 }
             case MPV_EVENT_SHUTDOWN:
                 state = .idle

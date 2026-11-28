@@ -12,7 +12,14 @@ struct YouTubeShortsView: View {
                 .toolbarTitleDisplayMode(.inline)
         }
         .task {
+            if !model.shorts.isEmpty {
+                selectedIndex = 0
+                return
+            }
             await model.load()
+            if !model.shorts.isEmpty {
+                selectedIndex = 0
+            }
         }
         .fullScreenCover(isPresented: selectedIndexBinding) {
             if let selectedIndex {
