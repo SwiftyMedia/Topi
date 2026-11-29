@@ -12,6 +12,26 @@ struct SubscriptionStateSnapshot: Sendable {
     let isMutating: Bool
 }
 
+/// Display metadata cached for a subscribed channel.
+struct ChannelSubscriptionInfo: Codable, Sendable, Hashable {
+    var title: String?
+    var thumbnailURL: String?
+    var handle: String?
+
+    init(title: String? = nil, thumbnailURL: String? = nil, handle: String? = nil) {
+        self.title = title
+        self.thumbnailURL = thumbnailURL
+        self.handle = handle
+    }
+
+    init(video: YouTubeVideo) {
+        self.init(
+            title: video.channelTitle,
+            thumbnailURL: video.channelAvatarURL
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class YouTubeAccountSession {
@@ -27,7 +47,7 @@ final class YouTubeAccountSession {
     private(set) var dislikedVideoIds: Set<String> = []
     private(set) var localHistory: [YouTubeVideo] = []
     private(set) var savedVideos: [YouTubeVideo] = []
-    private(set) var subscribedChannelIds: Set<String> = []
+    private(set) var channelSubscriptions: [String: ChannelSubscriptionInfo] = [:]
     private(set) var channelNotificationPreferences: [String: YouTubeNotificationPreference] = [:]
     private var subscriptionVersion = 0
     private var inFlightSubscriptionChanges = 0
@@ -51,9 +71,21 @@ final class YouTubeAccountSession {
         self.store = store
         self.localHistory = Self.loadPersistedHistory(key: historyDefaultsKey)
         self.savedVideos = Self.loadPersistedHistory(key: savedVideosDefaultsKey)
-        self.subscribedChannelIds = Set(
-            UserDefaults.standard.stringArray(forKey: Self.subscribedChannelsDefaultsKey) ?? []
-        )
+        if let stored = UserDefaults.standard.dictionary(forKey: Self.subscribedChannelsDefaultsKey) {
+            self.channelSubscriptions = stored.compactMapValues { value in
+                guard let dict = value as? [String: Any] else { return nil }
+                return ChannelSubscriptionInfo(
+                    title: dict["title"] as? String,
+                    thumbnailURL: dict["thumbnailURL"] as? String,
+                    handle: dict["handle"] as? String
+                )
+            }
+        } else if let legacyIds = UserDefaults.standard.stringArray(forKey: Self.subscribedChannelsDefaultsKey) {
+            // Migrate the old id-only format; details fill in from feeds/watch.
+            self.channelSubscriptions = Dictionary(
+                uniqueKeysWithValues: legacyIds.map { ($0, ChannelSubscriptionInfo()) }
+            )
+        }
         let storedPrefs = UserDefaults.standard.dictionary(forKey: Self.notificationPrefsDefaultsKey) ?? [:]
         self.channelNotificationPreferences = storedPrefs.compactMapValues {
             ($0 as? String).flatMap(YouTubeNotificationPreference.init(rawValue:))
@@ -130,8 +162,9 @@ final class YouTubeAccountSession {
         await client.updateAuth(.guest)
         likedVideoIds.removeAll()
         dislikedVideoIds.removeAll()
-        subscribedChannelIds.removeAll()
+        channelSubscriptions.removeAll()
         channelNotificationPreferences.removeAll()
+        playlistMembershipCache.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.subscribedChannelsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.notificationPrefsDefaultsKey)
         state = .signedOut
@@ -260,16 +293,39 @@ final class YouTubeAccountSession {
 
     func isSubscribed(_ channelId: String?) -> Bool {
         guard isSignedIn, let channelId, !channelId.isEmpty else { return false }
-        return subscribedChannelIds.contains(channelId)
+        return channelSubscriptions[channelId] != nil
+    }
+
+    /// Channels for the subscriptions screen, sorted by display title.
+    var subscribedChannelsList: [(id: String, info: ChannelSubscriptionInfo)] {
+        channelSubscriptions
+            .map { (id: $0.key, info: $0.value) }
+            .sorted { ($0.info.title ?? $0.id) < ($1.info.title ?? $1.id) }
     }
 
     /// Marks channels seen in the subscriptions feed as subscribed, so the
     /// watch page can show the right pill state for existing subscriptions.
-    func markSubscribedChannels(_ channelIds: [String]) {
-        let newIds = Set(channelIds.filter { !$0.isEmpty })
-        guard !newIds.isSubset(of: subscribedChannelIds) else { return }
-        subscribedChannelIds.formUnion(newIds)
-        persistSubscribedChannels()
+    /// Video rows carry the channel title/avatar used by the subscriptions
+    /// screen; existing details are kept when a row lacks them.
+    func markSubscribedChannels(_ videos: [YouTubeVideo]) {
+        var changed = false
+        for video in videos {
+            guard let channelId = video.channelId, !channelId.isEmpty else { continue }
+            let info = ChannelSubscriptionInfo(video: video)
+            if channelSubscriptions[channelId] == nil {
+                channelSubscriptions[channelId] = info
+                changed = true
+            } else if let existing = channelSubscriptions[channelId] {
+                var merged = existing
+                if merged.title == nil { merged.title = info.title }
+                if merged.thumbnailURL == nil { merged.thumbnailURL = info.thumbnailURL }
+                if merged != existing {
+                    channelSubscriptions[channelId] = merged
+                    changed = true
+                }
+            }
+        }
+        if changed { persistSubscribedChannels() }
     }
 
     /// Capture before fetching `/next`, then pass to
@@ -287,24 +343,28 @@ final class YouTubeAccountSession {
     func applyRemoteSubscriptionState(
         channelId: String,
         isSubscribed: Bool,
-        snapshot: SubscriptionStateSnapshot
+        snapshot: SubscriptionStateSnapshot,
+        details: ChannelSubscriptionInfo? = nil
     ) {
         guard isSignedIn, !channelId.isEmpty else { return }
         guard !snapshot.isMutating,
               snapshot.version == subscriptionVersion else { return }
 
-        let wasSubscribed = subscribedChannelIds.contains(channelId)
+        let wasSubscribed = channelSubscriptions[channelId] != nil
         guard wasSubscribed != isSubscribed else { return }
 
         if isSubscribed {
-            subscribedChannelIds.insert(channelId)
+            channelSubscriptions[channelId] = details ?? ChannelSubscriptionInfo()
         } else {
-            subscribedChannelIds.remove(channelId)
+            channelSubscriptions.removeValue(forKey: channelId)
         }
         persistSubscribedChannels()
     }
 
-    func toggleSubscription(for channelId: String) async {
+    func toggleSubscription(
+        for channelId: String,
+        details: ChannelSubscriptionInfo? = nil
+    ) async {
         guard !channelId.isEmpty else { return }
         guard isSignedIn else {
             requestSignIn()
@@ -317,11 +377,12 @@ final class YouTubeAccountSession {
             inFlightSubscriptionChanges = max(0, inFlightSubscriptionChanges - 1)
         }
 
-        let wasSubscribed = subscribedChannelIds.contains(channelId)
+        let previousInfo = channelSubscriptions[channelId]
+        let wasSubscribed = previousInfo != nil
         if wasSubscribed {
-            subscribedChannelIds.remove(channelId)
+            channelSubscriptions.removeValue(forKey: channelId)
         } else {
-            subscribedChannelIds.insert(channelId)
+            channelSubscriptions[channelId] = details ?? ChannelSubscriptionInfo()
         }
         persistSubscribedChannels()
 
@@ -334,10 +395,10 @@ final class YouTubeAccountSession {
                 _ = try await client.subscribe(channelId: channelId, client: .web)
             }
         } catch {
-            if wasSubscribed {
-                subscribedChannelIds.insert(channelId)
+            if let previousInfo {
+                channelSubscriptions[channelId] = previousInfo
             } else {
-                subscribedChannelIds.remove(channelId)
+                channelSubscriptions.removeValue(forKey: channelId)
             }
             persistSubscribedChannels()
             TopiLog.library.error(
@@ -386,6 +447,140 @@ final class YouTubeAccountSession {
         }
     }
 
+    // MARK: - Playlists
+
+    /// Playlist `browseId` for the user's playlist aggregation page.
+    static let playlistAggregationBrowseId = "FEplaylist_aggregation"
+
+    /// The user's playlists (Watch Later excluded — it's a fixed row in the
+    /// picker). Requires a signed-in session.
+    func userPlaylists() async throws -> [YouTubePlaylist] {
+        let json = try await client.browse(
+            browseId: Self.playlistAggregationBrowseId,
+            client: .web
+        )
+        return YouTubeFeedParser.playlists(in: json)
+    }
+
+    /// Adds a video to a playlist via `browse/edit_playlist`.
+    /// Accepts raw ids or `VL`-prefixed browse ids (and `WL` for Watch Later).
+    func addVideoToPlaylist(_ video: YouTubeVideo, playlistId: String) async throws {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        var id = playlistId
+        if id.hasPrefix("VL") { id = String(id.dropFirst(2)) }
+        let actions = PlaylistEditAction.dictionaries([.addVideo(videoId: video.videoId)])
+        _ = try await client.editPlaylist(playlistId: id, actions: actions, client: .web)
+        playlistMembershipCache["\(id)|\(video.videoId)"] = true
+    }
+
+    /// In-memory "does this playlist contain this video" cache. Keyed
+    /// "playlistId|videoId" with playlist ids normalized (no VL prefix).
+    /// Cleared on sign-out; positives are also set eagerly by
+    /// `addVideoToPlaylist`.
+    private var playlistMembershipCache: [String: Bool] = [:]
+
+    /// Whether `videoId` appears in the playlist. YouTube has no membership
+    /// endpoint, so this pages the playlist's `VL` browse until the video is
+    /// found or pages run out (capped). Results are cached in memory.
+    func playlistContainsVideo(_ videoId: String, playlistId: String) async -> Bool {
+        var id = playlistId
+        if id.hasPrefix("VL") { id = String(id.dropFirst(2)) }
+        let key = "\(id)|\(videoId)"
+        if let cached = playlistMembershipCache[key] { return cached }
+
+        var found = false
+        var token: String?
+        var pages = 0
+        repeat {
+            let json: [String: Any]
+            do {
+                if let token {
+                    json = try await client.browse(continuation: token, client: .web)
+                } else {
+                    json = try await client.browse(
+                        browseId: YouTubeFeeds.playlistBrowseId(id),
+                        client: .web
+                    )
+                }
+            } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { return false }
+                TopiLog.library.error(
+                    "Playlist membership check failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                return false
+            }
+            if YouTubeFeedParser.videos(in: json).contains(where: { $0.videoId == videoId }) {
+                found = true
+                break
+            }
+            let next = YouTubeFeedParser.continuation(in: json)
+            token = (next != token) ? next : nil
+            pages += 1
+        } while token != nil && pages < 5
+
+        playlistMembershipCache[key] = found
+        return found
+    }
+
+    /// Removes a video from a playlist. Pages the playlist to find the
+    /// entry's `setVideoId` (required by `ACTION_REMOVE_VIDEO`), then edits.
+    func removeVideoFromPlaylist(_ video: YouTubeVideo, playlistId: String) async throws {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        var id = playlistId
+        if id.hasPrefix("VL") { id = String(id.dropFirst(2)) }
+
+        var setVideoId: String?
+        var token: String?
+        var pages = 0
+        repeat {
+            let json: [String: Any]
+            if let token {
+                json = try await client.browse(continuation: token, client: .web)
+            } else {
+                json = try await client.browse(
+                    browseId: YouTubeFeeds.playlistBrowseId(id),
+                    client: .web
+                )
+            }
+            if let found = YouTubeFeedParser.setVideoId(forVideoId: video.videoId, in: json) {
+                setVideoId = found
+                break
+            }
+            let next = YouTubeFeedParser.continuation(in: json)
+            token = (next != token) ? next : nil
+            pages += 1
+        } while token != nil && pages < 10
+
+        guard let setVideoId else {
+            throw NSError(
+                domain: "Topi.Playlists",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Video wasn’t found in that playlist."]
+            )
+        }
+
+        let actions = PlaylistEditAction.dictionaries([.removeVideo(setVideoId: setVideoId)])
+        _ = try await client.editPlaylist(playlistId: id, actions: actions, client: .web)
+        playlistMembershipCache["\(id)|\(video.videoId)"] = false
+    }
+
+    /// Creates a playlist and returns its id, or nil if the response didn't
+    /// carry one.
+    func createPlaylist(title: String) async throws -> String? {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        let json = try await client.createPlaylist(title: title, client: .web)
+        return PlaylistEditAction.extractPlaylistId(from: json)
+    }
+
     func registerRemotePlayback(trackingUrl: String) async {
         guard isSignedIn, TopiSettings.shared.saveWatchHistory else { return }
         do {
@@ -430,10 +625,14 @@ final class YouTubeAccountSession {
     }
 
     private func persistSubscribedChannels() {
-        UserDefaults.standard.set(
-            Array(subscribedChannelIds),
-            forKey: Self.subscribedChannelsDefaultsKey
-        )
+        let raw = channelSubscriptions.mapValues { info in
+            [
+                "title": info.title ?? "",
+                "thumbnailURL": info.thumbnailURL ?? "",
+                "handle": info.handle ?? ""
+            ] as [String: String]
+        }
+        UserDefaults.standard.set(raw, forKey: Self.subscribedChannelsDefaultsKey)
     }
 
     private func persistNotificationPreferences() {

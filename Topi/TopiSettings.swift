@@ -47,6 +47,7 @@ final class TopiSettings {
         static let videoQuality = "topi.settings.videoQuality"
         static let saveWatchHistory = "topi.settings.saveWatchHistory"
         static let playbackSpeed = "topi.settings.playbackSpeed"
+        static let autoplayNext = "topi.settings.autoplayNext"
     }
 
     var videoQuality: TopiVideoQuality {
@@ -67,6 +68,12 @@ final class TopiSettings {
         }
     }
 
+    var autoplayNext: Bool {
+        didSet {
+            UserDefaults.standard.set(autoplayNext, forKey: Keys.autoplayNext)
+        }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         if let rawQuality = defaults.string(forKey: Keys.videoQuality),
@@ -84,5 +91,9 @@ final class TopiSettings {
 
         let storedSpeed = defaults.double(forKey: Keys.playbackSpeed)
         self.playbackSpeed = storedSpeed > 0 ? min(max(storedSpeed, 0.25), 3) : 1
+
+        self.autoplayNext = defaults.object(forKey: Keys.autoplayNext) == nil
+            ? true
+            : defaults.bool(forKey: Keys.autoplayNext)
     }
 }

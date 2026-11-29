@@ -33,6 +33,10 @@ final class MpvPlayerController {
     /// Pause intent survives `configure()`: a preload that pauses before the
     /// GL view exists must still start paused once the pending target loads.
     private var wantsPaused = false
+    /// Called when playback reaches the end of the file (reason `eof`).
+    /// `stop()` and track switches report other reasons and don't fire this.
+    var onPlaybackEnded: (() -> Void)?
+
     private var hasLoadedFile = false
     private var pendingStartPosition: Double?
     private var pendingSubtitle: SubtitleRequest?
@@ -128,11 +132,13 @@ final class MpvPlayerController {
         guard let renderContext, width > 0, height > 0 else { return }
 
         let targetFramebuffer = framebufferID
+        // GL_RGBA8 (0x8058) matches the GLKView's RGBA8888 drawable; passing 0
+        // made libmpv query an invalid enum on some drivers (INVALID_ENUM).
         var framebuffer = mpv_opengl_fbo(
             fbo: targetFramebuffer,
             w: Int32(width),
             h: Int32(height),
-            internal_format: 0
+            internal_format: 0x8058
         )
         var flipY: Int32 = 1
         withUnsafeMutablePointer(to: &framebuffer) { framebufferPointer in
@@ -346,9 +352,11 @@ final class MpvPlayerController {
                     applySubtitle(subtitle)
                 }
             case MPV_EVENT_END_FILE:
+                var reachedEnd = false
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
                     let reason = data.pointee.reason.rawValue
                     let error = data.pointee.error
+                    reachedEnd = reason == MPV_END_FILE_REASON_EOF.rawValue
                     if reason != MPV_END_FILE_REASON_EOF.rawValue && error != 0 {
                         let errorText = String(cString: mpv_error_string(error))
                         TopiLog.player.error(
@@ -358,6 +366,9 @@ final class MpvPlayerController {
                 }
                 hasLoadedFile = false
                 state = .idle
+                if reachedEnd {
+                    onPlaybackEnded?()
+                }
             case MPV_EVENT_LOG_MESSAGE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
                     let prefix = data.pointee.prefix.map { String(cString: $0) } ?? ""

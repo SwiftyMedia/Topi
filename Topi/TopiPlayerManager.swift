@@ -104,6 +104,7 @@ final class TopiPlayerManager {
         captionsTask?.cancel()
         progressTask?.cancel()
         player.clearSubtitles()
+        player.onPlaybackEnded = nil
         player.stop()
         currentVideo = nil
         streamTarget = nil
@@ -201,6 +202,22 @@ final class TopiPlayerManager {
         progressTask = Task { [weak self] in
             await self?.trackProgress()
         }
+        player.onPlaybackEnded = { [weak self] in
+            self?.autoplayNextIfNeeded()
+        }
+    }
+
+    /// Advances to a related video when the current one ends, mirroring
+    /// YouTube's autoplay. Picks the first related video that isn't the one
+    /// that just finished.
+    private func autoplayNextIfNeeded() {
+        guard TopiSettings.shared.autoplayNext,
+              let current = currentVideo,
+              !current.isLive,
+              streamTarget != nil else { return }
+        guard let next = relatedVideos.first(where: { $0.videoId != current.videoId }) else { return }
+        TopiLog.player.debug("Autoplaying next: \(next.videoId, privacy: .public)")
+        playNow(next, expand: isExpanded)
     }
 
     private func resolveAndPlay(video: YouTubeVideo, forceRefresh: Bool) async {
@@ -264,7 +281,8 @@ final class TopiPlayerManager {
                 session.applyRemoteSubscriptionState(
                     channelId: channelId,
                     isSubscribed: isSubscribed,
-                    snapshot: subscriptionSnapshot
+                    snapshot: subscriptionSnapshot,
+                    details: ChannelSubscriptionInfo(video: video)
                 )
             }
             print("📊 [TopiPlayerManager] Loaded \(watch.related.count) related videos")

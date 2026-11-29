@@ -27,6 +27,10 @@ struct AccountSettingsView: View {
                     Toggle(isOn: $settings.saveWatchHistory) {
                         Label("Save Watch History", systemImage: "clock")
                     }
+
+                    Toggle(isOn: $settings.autoplayNext) {
+                        Label("Autoplay Next Video", systemImage: "forward.end")
+                    }
                 }
 
                 Section("Data & Cache") {

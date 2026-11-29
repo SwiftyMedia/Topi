@@ -11,6 +11,7 @@ struct PersistentYouTubePlayerView: View {
     @State private var showControls = true
     @State private var showVideoDetails = false
     @State private var showChannelSheet = false
+    @State private var showPlaylistPicker = false
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -99,6 +100,11 @@ struct PersistentYouTubePlayerView: View {
                     title: video.channelTitle,
                     avatarURL: video.channelAvatarURL
                 )
+            }
+        }
+        .sheet(isPresented: $showPlaylistPicker) {
+            if let video = playerManager.currentVideo {
+                PlaylistPickerSheet(video: video)
             }
         }
     }
@@ -371,7 +377,13 @@ struct PersistentYouTubePlayerView: View {
 
         return Button {
             guard let channelId = video.channelId, !channelId.isEmpty else { return }
-            Task { await session.toggleSubscription(for: channelId) }
+            TopiHaptics.impact(.medium)
+            Task {
+                await session.toggleSubscription(
+                    for: channelId,
+                    details: ChannelSubscriptionInfo(video: video)
+                )
+            }
         } label: {
             HStack(spacing: 4) {
                 if isSubscribed {
@@ -494,10 +506,12 @@ struct PersistentYouTubePlayerView: View {
         return HStack(spacing: 12) {
             iconButton(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
                        active: isLiked) {
+                TopiHaptics.selection()
                 Task { await session.toggleLike(for: video) }
             }
             iconButton(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",
                        active: isDisliked) {
+                TopiHaptics.selection()
                 Task { await session.toggleDislike(for: video) }
             }
             if let shareURL {
@@ -511,7 +525,8 @@ struct PersistentYouTubePlayerView: View {
             }
             iconButton(systemName: isSaved ? "bookmark.fill" : "bookmark",
                        active: isSaved) {
-                session.toggleSave(for: video)
+                TopiHaptics.selection()
+                showPlaylistPicker = true
             }
             iconButton(systemName: "ellipsis") {
                 showVideoDetails = true

@@ -56,3 +56,14 @@ enum TopiTheme {
     static let rowThumbWidth: CGFloat = 160
     static let feedAvatar: CGFloat = 36
 }
+
+/// Light haptic feedback for taps that change state.
+enum TopiHaptics {
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+}

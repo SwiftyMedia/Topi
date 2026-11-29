@@ -35,6 +35,12 @@ struct LibraryView: View {
                     } label: {
                         Label("Saved Videos", systemImage: "bookmark")
                     }
+
+                    NavigationLink {
+                        SubscribedChannelsView()
+                    } label: {
+                        Label("Subscriptions", systemImage: "person.2")
+                    }
                 }
             }
             .navigationTitle("Library")

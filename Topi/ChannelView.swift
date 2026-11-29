@@ -135,7 +135,15 @@ struct ChannelView: View {
     private var subscribePill: some View {
         let isSubscribed = session.isSubscribed(channelId)
         return Button {
-            Task { await session.toggleSubscription(for: channelId) }
+            Task {
+                await session.toggleSubscription(
+                    for: channelId,
+                    details: ChannelSubscriptionInfo(
+                        title: model.channel?.title ?? title,
+                        thumbnailURL: model.channel?.thumbnailURL ?? avatarURL
+                    )
+                )
+            }
         } label: {
             HStack(spacing: 4) {
                 if isSubscribed {
