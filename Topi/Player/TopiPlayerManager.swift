@@ -1,0 +1,462 @@
+//
+//  TopiPlayerManager.swift
+//  Topi
+//
+//  Created by 686udjie on 28/11/2026.
+//
+
+import Foundation
+import MediaPlayer
+import Observation
+import OSLog
+import SwiftUI
+import SwiftyTube
+import UIKit
+
+@MainActor
+@Observable
+final class TopiPlayerManager {
+    private(set) var currentVideo: YouTubeVideo?
+    private(set) var relatedVideos: [YouTubeVideo] = []
+    private(set) var commentsContinuation: String?
+    private(set) var likeCountText: String?
+    private(set) var isLoadingStream = false
+    private(set) var streamError: String?
+    private(set) var streamTarget: String?
+    private(set) var captionTracks: [YouTubeCaptionTrack] = []
+    private(set) var selectedCaptionTrack: YouTubeCaptionTrack?
+    private(set) var chapters: [YouTubeChapter] = []
+
+    var isExpanded = false
+    var isFullscreen = false
+
+    let player = MpvPlayerController()
+
+    private weak var session: YouTubeAccountSession?
+    private var loadTask: Task<Void, Never>?
+    private var metadataTask: Task<Void, Never>?
+    private var captionsTask: Task<Void, Never>?
+    private var progressTask: Task<Void, Never>?
+    private var resumePosition: Double?
+    private let progressStore = PlaybackProgressStore.shared
+    private var remoteCommandTargets: [Any] = []
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var nowPlayingArtworkURL: String?
+
+    func attach(session: YouTubeAccountSession) {
+        self.session = session
+    }
+
+    // MARK: - Playback
+
+    func playNow(_ video: YouTubeVideo, expand: Bool = true) {
+        saveCurrentProgress()
+        currentVideo = video
+
+        let savedPosition = progressStore.position(for: video.videoId)
+        if video.isLive {
+            resumePosition = nil
+        } else if let savedPosition, savedPosition < 3 {
+            progressStore.remove(for: video.videoId)
+            resumePosition = nil
+        } else if let savedPosition,
+                  let duration = video.durationSeconds,
+                  savedPosition >= Double(duration) - 5 {
+            // Finished last time; start from the beginning instead of at the
+            // very end of the video.
+            progressStore.remove(for: video.videoId)
+            resumePosition = nil
+        } else {
+            resumePosition = savedPosition
+        }
+
+        isExpanded = expand
+        setupRemoteCommands()
+        startLoading(video: video, forceRefresh: false)
+        updateNowPlaying()
+        loadNowPlayingArtwork(for: video)
+    }
+
+    func togglePlayPause() {
+        if case .playing = player.state {
+            player.pause()
+            saveCurrentProgress()
+        } else {
+            player.resume()
+        }
+        updateNowPlaying()
+    }
+
+    func pauseForExternalPlayback() {
+        if case .playing = player.state {
+            player.pause()
+            saveCurrentProgress()
+            updateNowPlaying()
+        }
+    }
+
+    func retryCurrent() {
+        guard let currentVideo else { return }
+        saveCurrentProgress()
+        if player.positionSeconds > 0 {
+            resumePosition = player.positionSeconds
+        }
+        startLoading(video: currentVideo, forceRefresh: true)
+    }
+
+    func dismissPlayer() {
+        saveCurrentProgress()
+        loadTask?.cancel()
+        metadataTask?.cancel()
+        captionsTask?.cancel()
+        progressTask?.cancel()
+        player.clearSubtitles()
+        player.onPlaybackEnded = nil
+        player.stop()
+        currentVideo = nil
+        streamTarget = nil
+        streamError = nil
+        likeCountText = nil
+        isLoadingStream = false
+        relatedVideos = []
+        commentsContinuation = nil
+        captionTracks = []
+        selectedCaptionTrack = nil
+        chapters = []
+        resumePosition = nil
+        nowPlayingArtwork = nil
+        nowPlayingArtworkURL = nil
+        isExpanded = false
+        isFullscreen = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: - Playback options
+
+    /// Seeks the current video to an absolute position in seconds.
+    func seek(to seconds: Double) {
+        player.seek(to: seconds)
+    }
+
+    /// Re-resolves the stream after a quality change, keeping the current
+    /// playback position instead of restarting the video.
+    func reloadStreamAtCurrentPosition() {
+        guard let video = currentVideo, streamTarget != nil else { return }
+        saveCurrentProgress()
+        let position = player.positionSeconds
+        if position.isFinite, position > 3 {
+            resumePosition = position
+        }
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await StreamCache.shared.remove(videoId: video.videoId)
+            await self.resolveAndPlay(video: video, forceRefresh: false)
+        }
+    }
+
+    func applyPlaybackSpeed() {
+        player.setSpeed(TopiSettings.shared.playbackSpeed)
+        updateNowPlaying()
+    }
+
+    func selectCaptionTrack(_ track: YouTubeCaptionTrack?) {
+        guard let track else {
+            selectedCaptionTrack = nil
+            player.clearSubtitles()
+            return
+        }
+        guard let baseURL = track.baseURL,
+              let url = Self.webVTTURL(from: baseURL) else {
+            selectedCaptionTrack = nil
+            return
+        }
+        selectedCaptionTrack = track
+        player.setSubtitle(url: url, title: track.name, language: track.languageCode)
+    }
+
+    // MARK: - Internal Loading
+
+    private func startLoading(video: YouTubeVideo, forceRefresh: Bool) {
+        loadTask?.cancel()
+        metadataTask?.cancel()
+        captionsTask?.cancel()
+        progressTask?.cancel()
+
+        player.configure()
+        player.stop()
+        player.clearSubtitles()
+        player.setSpeed(TopiSettings.shared.playbackSpeed)
+        streamTarget = nil
+        streamError = nil
+        likeCountText = nil
+        relatedVideos = []
+        captionTracks = []
+        selectedCaptionTrack = nil
+        chapters = []
+
+        session?.recordWatch(video)
+
+        loadTask = Task { [weak self] in
+            await self?.resolveAndPlay(video: video, forceRefresh: forceRefresh)
+        }
+        metadataTask = Task { [weak self] in
+            await self?.loadWatchMetadata(for: video)
+        }
+        captionsTask = Task { [weak self] in
+            await self?.loadCaptionTracks(for: video.videoId)
+        }
+        progressTask = Task { [weak self] in
+            await self?.trackProgress()
+        }
+        player.onPlaybackEnded = { [weak self] in
+            self?.autoplayNextIfNeeded()
+        }
+    }
+
+    /// Advances to a related video when the current one ends, mirroring
+    /// YouTube's autoplay. Picks the first related video that isn't the one
+    /// that just finished.
+    private func autoplayNextIfNeeded() {
+        guard TopiSettings.shared.autoplayNext,
+              let current = currentVideo,
+              !current.isLive,
+              streamTarget != nil else { return }
+        guard let next = relatedVideos.first(where: { $0.videoId != current.videoId }) else { return }
+        TopiLog.player.debug("Autoplaying next: \(next.videoId, privacy: .public)")
+        playNow(next, expand: isExpanded)
+    }
+
+    private func resolveAndPlay(video: YouTubeVideo, forceRefresh: Bool) async {
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        if forceRefresh {
+            await StreamCache.shared.remove(videoId: video.videoId)
+        }
+
+        isLoadingStream = true
+        streamError = nil
+        defer { isLoadingStream = false }
+
+        let quality = TopiSettings.shared.videoQuality.swiftyTubeQuality
+        for attempt in 1...2 {
+            if Task.isCancelled { return }
+            do {
+                let resolvedTarget = try await YouTubeStreamTarget.resolve(
+                    videoId: video.videoId,
+                    using: client,
+                    quality: quality
+                ) { [weak self] info in
+                    guard let trackingUrl = info.playbackUrl else { return }
+                    await self?.session?.registerRemotePlayback(trackingUrl: trackingUrl)
+                }
+                if Task.isCancelled { return }
+                streamTarget = resolvedTarget
+                player.play(target: resolvedTarget, startAt: resumePosition)
+                player.setSpeed(TopiSettings.shared.playbackSpeed)
+                return
+            } catch {
+                if Task.isCancelled { return }
+                if attempt == 1 {
+                    await StreamCache.shared.remove(videoId: video.videoId)
+                    continue
+                }
+                streamError = "This video couldn’t be played right now."
+                TopiLog.player.error(
+                    "Stream resolution failed after retry: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+    }
+
+    private func loadWatchMetadata(for video: YouTubeVideo) async {
+        let videoId = video.videoId
+        let session = self.session
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        let subscriptionSnapshot = session?.subscriptionStateSnapshot()
+        do {
+            let nextJSON = try await client.next(videoId: videoId, client: .web)
+            if Task.isCancelled { return }
+            let watch = YouTubeWatchParser.watch(in: nextJSON, videoId: videoId)
+            relatedVideos = watch.related.filter { !$0.isShort }
+            likeCountText = watch.video?.likeCountText
+            commentsContinuation = watch.commentsContinuation
+            chapters = watch.chapters
+            if let isSubscribed = watch.isSubscribed,
+               let channelId = watch.video?.channelId ?? video.channelId,
+               let session,
+               let subscriptionSnapshot {
+                session.applyRemoteSubscriptionState(
+                    channelId: channelId,
+                    isSubscribed: isSubscribed,
+                    snapshot: subscriptionSnapshot,
+                    details: ChannelSubscriptionInfo(video: video)
+                )
+            }
+            print("📊 [TopiPlayerManager] Loaded \(watch.related.count) related videos")
+            print("📊 [TopiPlayerManager] Comments continuation: \(watch.commentsContinuation ?? "nil")")
+            print("📊 [TopiPlayerManager] Watch video: \(watch.video?.title ?? "nil")")
+            print("📊 [TopiPlayerManager] Chapters: \(watch.chapters.count)")
+        } catch {
+            if !Task.isCancelled {
+                TopiLog.player.debug("Watch metadata failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                print("❌ [TopiPlayerManager] Watch metadata failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func loadCaptionTracks(for videoId: String) async {
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        do {
+            let playerJSON = try await client.player(videoId: videoId, client: .web)
+            if Task.isCancelled { return }
+            captionTracks = YouTubeWatchParser.captionTracks(in: playerJSON)
+        } catch {
+            if !Task.isCancelled {
+                TopiLog.player.debug("Caption tracks failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    // MARK: - Progress
+
+    private func trackProgress() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled { return }
+            saveCurrentProgress()
+            updateNowPlaying()
+        }
+    }
+
+    private func saveCurrentProgress() {
+        guard let video = currentVideo, !video.isLive else { return }
+        let position = player.positionSeconds
+        guard position.isFinite, position > 3 else { return }
+
+        let duration = player.durationSeconds
+        if duration > 0, position >= duration - 5 {
+            progressStore.remove(for: video.videoId)
+        } else {
+            progressStore.save(position, for: video.videoId)
+        }
+    }
+
+    // MARK: - Now Playing & remote commands
+
+    private var isPlayingNow: Bool {
+        if case .playing = player.state { return true }
+        return false
+    }
+
+    private func setupRemoteCommands() {
+        guard remoteCommandTargets.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+
+        remoteCommandTargets.append(center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.currentVideo != nil else { return }
+                if !self.isPlayingNow {
+                    self.player.resume()
+                    self.updateNowPlaying()
+                }
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.isPlayingNow {
+                    self.player.pause()
+                    self.saveCurrentProgress()
+                    self.updateNowPlaying()
+                }
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.seekForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.seek(to: self.player.positionSeconds + 10)
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.seekBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.seek(to: max(self.player.positionSeconds - 10, 0))
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor in self?.player.seek(to: event.positionTime) }
+            return .success
+        })
+
+        // Single-video playback: no next/previous track.
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+    }
+
+    private func updateNowPlaying() {
+        guard let video = currentVideo, streamTarget != nil else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        let position = max(player.positionSeconds, 0)
+        let duration = player.durationSeconds
+        let speed = TopiSettings.shared.playbackSpeed
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: video.title.isEmpty ? "Untitled video" : video.title,
+            MPMediaItemPropertyArtist: video.channelTitle ?? "YouTube",
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlayingNow ? speed : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1
+        ]
+        if duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        if video.isLive {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        }
+        if let artwork = nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadNowPlayingArtwork(for video: YouTubeVideo) {
+        guard let urlString = video.thumbnailURL,
+              let url = URL(string: urlString) else { return }
+        guard nowPlayingArtworkURL != urlString else { return }
+        nowPlayingArtworkURL = urlString
+        nowPlayingArtwork = nil
+        Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            updateNowPlaying()
+        }
+    }
+
+    private static func webVTTURL(from baseURL: String) -> String? {
+        guard var components = URLComponents(string: baseURL) else { return nil }
+        var items = components.queryItems ?? []
+        items.removeAll { $0.name == "fmt" }
+        items.append(URLQueryItem(name: "fmt", value: "vtt"))
+        components.queryItems = items
+        return components.url?.absoluteString
+    }
+}
