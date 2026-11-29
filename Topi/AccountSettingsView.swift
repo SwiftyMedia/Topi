@@ -45,6 +45,12 @@ struct AccountSettingsView: View {
                     .disabled(session.localHistory.isEmpty)
 
                     Button {
+                        PlaybackProgressStore.shared.clear()
+                    } label: {
+                        Label("Clear Resume Positions", systemImage: "clock.arrow.circlepath")
+                    }
+
+                    Button {
                         Task {
                             await StreamCache.shared.clear()
                             didClearCache = true

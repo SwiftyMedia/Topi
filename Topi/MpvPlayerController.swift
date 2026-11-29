@@ -32,6 +32,15 @@ final class MpvPlayerController {
     /// Pause intent survives `configure()`: a preload that pauses before the
     /// GL view exists must still start paused once the pending target loads.
     private var wantsPaused = false
+    private var hasLoadedFile = false
+    private var pendingStartPosition: Double?
+    private var pendingSubtitle: SubtitleRequest?
+
+    private struct SubtitleRequest {
+        let url: String
+        let title: String?
+        let language: String?
+    }
 
     func configure() {
         guard !isConfigured else { return }
@@ -68,7 +77,7 @@ final class MpvPlayerController {
         attachRenderContext()
 
         if let pendingTarget {
-            play(target: pendingTarget)
+            play(target: pendingTarget, startAt: pendingStartPosition)
         }
         if wantsPaused {
             setProperty("pause", value: "yes")
@@ -149,8 +158,10 @@ final class MpvPlayerController {
         play(target: url.absoluteString)
     }
 
-    func play(target: String) {
+    func play(target: String, startAt: Double? = nil) {
         pendingTarget = target
+        pendingStartPosition = startAt
+        hasLoadedFile = false
         guard let handle else {
             state = .loading
             return
@@ -190,6 +201,42 @@ final class MpvPlayerController {
         setProperty("loop-file", value: enabled ? "inf" : "no")
     }
 
+    /// Playback rate. mpv accepts 0.25–3.0 for normal audio/video playback.
+    func setSpeed(_ speed: Double) {
+        let clamped = min(max(speed, 0.25), 3)
+        setProperty("speed", value: String(format: "%.2f", clamped))
+    }
+
+    /// Loads an external subtitle (WebVTT/timedtext) and selects it.
+    func setSubtitle(url: String, title: String? = nil, language: String? = nil) {
+        let request = SubtitleRequest(url: url, title: title, language: language)
+        guard hasLoadedFile else {
+            pendingSubtitle = request
+            return
+        }
+        applySubtitle(request)
+    }
+
+    func clearSubtitles() {
+        pendingSubtitle = nil
+        _ = command(["sub-remove"])
+        setProperty("sub-visibility", value: "no")
+    }
+
+    private func applySubtitle(_ request: SubtitleRequest) {
+        // Remove the previously selected external track before adding the new
+        // one so switching tracks doesn’t stack stale subtitles.
+        _ = command(["sub-remove"])
+        _ = command([
+            "sub-add",
+            request.url,
+            "select",
+            request.title ?? "",
+            request.language ?? ""
+        ])
+        setProperty("sub-visibility", value: "yes")
+    }
+
     /// Absolute seek in seconds.
     func seek(to seconds: Double) {
         guard let handle else { return }
@@ -220,6 +267,9 @@ final class MpvPlayerController {
         if result < 0 {
             TopiLog.player.error("MPV stop failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
         }
+        pendingStartPosition = nil
+        pendingSubtitle = nil
+        hasLoadedFile = false
         state = .idle
     }
 
@@ -241,6 +291,25 @@ final class MpvPlayerController {
         }
     }
 
+    private func command(_ arguments: [String]) -> Int32 {
+        guard let handle else { return -1 }
+        var pointers: [UnsafePointer<CChar>?] = arguments.map { argument in
+            let duplicated = strdup(argument)
+            return duplicated.map { UnsafePointer($0) }
+        }
+        defer {
+            for pointer in pointers {
+                if let pointer {
+                    free(UnsafeMutablePointer(mutating: pointer))
+                }
+            }
+        }
+        pointers.append(nil)
+        return pointers.withUnsafeMutableBufferPointer { buffer in
+            mpv_command(handle, buffer.baseAddress)
+        }
+    }
+
     private func observeProperty(_ name: String, format: mpv_format, id: UInt64) {
         guard let handle else { return }
         name.withCString { cName in
@@ -254,9 +323,21 @@ final class MpvPlayerController {
         while let event = mpv_wait_event(handle, 0), event.pointee.event_id != MPV_EVENT_NONE {
             switch event.pointee.event_id {
             case MPV_EVENT_START_FILE:
+                hasLoadedFile = false
                 state = .loading
             case MPV_EVENT_FILE_LOADED:
+                hasLoadedFile = true
                 state = .playing
+                if let startPosition = pendingStartPosition {
+                    pendingStartPosition = nil
+                    if startPosition > 0 {
+                        seek(to: startPosition)
+                    }
+                }
+                if let subtitle = pendingSubtitle {
+                    pendingSubtitle = nil
+                    applySubtitle(subtitle)
+                }
             case MPV_EVENT_END_FILE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
                     let reason = data.pointee.reason.rawValue
@@ -268,6 +349,7 @@ final class MpvPlayerController {
                         )
                     }
                 }
+                hasLoadedFile = false
                 state = .idle
             case MPV_EVENT_LOG_MESSAGE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
@@ -286,6 +368,7 @@ final class MpvPlayerController {
                     state = value != 0 ? .buffering : .playing
                 }
             case MPV_EVENT_SHUTDOWN:
+                hasLoadedFile = false
                 state = .idle
             default:
                 break

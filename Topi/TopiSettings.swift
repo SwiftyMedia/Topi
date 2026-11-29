@@ -20,6 +20,24 @@ enum TopiVideoQuality: String, CaseIterable, Identifiable {
     }
 }
 
+enum TopiPlaybackSpeed: Double, CaseIterable, Identifiable {
+    case half = 0.5
+    case threeQuarters = 0.75
+    case normal = 1
+    case oneAndQuarter = 1.25
+    case oneAndHalf = 1.5
+    case oneAndThreeQuarters = 1.75
+    case double = 2
+
+    var id: Double { rawValue }
+
+    var label: String { Self.label(for: rawValue) }
+
+    static func label(for speed: Double) -> String {
+        String(format: "%g×", speed)
+    }
+}
+
 @MainActor
 @Observable
 final class TopiSettings {
@@ -28,6 +46,7 @@ final class TopiSettings {
     private enum Keys {
         static let videoQuality = "topi.settings.videoQuality"
         static let saveWatchHistory = "topi.settings.saveWatchHistory"
+        static let playbackSpeed = "topi.settings.playbackSpeed"
     }
 
     var videoQuality: TopiVideoQuality {
@@ -39,6 +58,12 @@ final class TopiSettings {
     var saveWatchHistory: Bool {
         didSet {
             UserDefaults.standard.set(saveWatchHistory, forKey: Keys.saveWatchHistory)
+        }
+    }
+
+    var playbackSpeed: Double {
+        didSet {
+            UserDefaults.standard.set(playbackSpeed, forKey: Keys.playbackSpeed)
         }
     }
 
@@ -56,5 +81,8 @@ final class TopiSettings {
         } else {
             self.saveWatchHistory = true
         }
+
+        let storedSpeed = defaults.double(forKey: Keys.playbackSpeed)
+        self.playbackSpeed = storedSpeed > 0 ? min(max(storedSpeed, 0.25), 3) : 1
     }
 }

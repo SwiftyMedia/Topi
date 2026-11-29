@@ -4,6 +4,14 @@ import OSLog
 import SwiftyTube
 import WebKit
 
+/// Snapshot of subscription mutations taken before a watch-page request, so
+/// its (possibly stale) subscribe state can be ignored if the user toggled a
+/// subscription while the request was in flight.
+struct SubscriptionStateSnapshot: Sendable {
+    let version: Int
+    let isMutating: Bool
+}
+
 @MainActor
 @Observable
 final class YouTubeAccountSession {
@@ -19,6 +27,9 @@ final class YouTubeAccountSession {
     private(set) var dislikedVideoIds: Set<String> = []
     private(set) var localHistory: [YouTubeVideo] = []
     private(set) var savedVideos: [YouTubeVideo] = []
+    private(set) var subscribedChannelIds: Set<String> = []
+    private var subscriptionVersion = 0
+    private var inFlightSubscriptionChanges = 0
     var isShowingWebLogin = false
     var isShowingAccountSheet = false
 
@@ -26,6 +37,7 @@ final class YouTubeAccountSession {
     private let store: YouTubeAuthStore
     private let historyDefaultsKey = "topi.watchHistory.v1"
     private let savedVideosDefaultsKey = "topi.savedVideos.v1"
+    private static let subscribedChannelsDefaultsKey = "topi.subscribedChannels.v1"
     private let maxLocalHistoryCount = 200
     private var hasLoadedSession = false
 
@@ -37,6 +49,9 @@ final class YouTubeAccountSession {
         self.store = store
         self.localHistory = Self.loadPersistedHistory(key: historyDefaultsKey)
         self.savedVideos = Self.loadPersistedHistory(key: savedVideosDefaultsKey)
+        self.subscribedChannelIds = Set(
+            UserDefaults.standard.stringArray(forKey: Self.subscribedChannelsDefaultsKey) ?? []
+        )
     }
 
     var isSignedIn: Bool {
@@ -109,6 +124,8 @@ final class YouTubeAccountSession {
         await client.updateAuth(.guest)
         likedVideoIds.removeAll()
         dislikedVideoIds.removeAll()
+        subscribedChannelIds.removeAll()
+        UserDefaults.standard.removeObject(forKey: Self.subscribedChannelsDefaultsKey)
         state = .signedOut
     }
 
@@ -231,6 +248,94 @@ final class YouTubeAccountSession {
         persistSavedVideos()
     }
 
+    // MARK: - Subscriptions
+
+    func isSubscribed(_ channelId: String?) -> Bool {
+        guard isSignedIn, let channelId, !channelId.isEmpty else { return false }
+        return subscribedChannelIds.contains(channelId)
+    }
+
+    /// Marks channels seen in the subscriptions feed as subscribed, so the
+    /// watch page can show the right pill state for existing subscriptions.
+    func markSubscribedChannels(_ channelIds: [String]) {
+        let newIds = Set(channelIds.filter { !$0.isEmpty })
+        guard !newIds.isSubset(of: subscribedChannelIds) else { return }
+        subscribedChannelIds.formUnion(newIds)
+        persistSubscribedChannels()
+    }
+
+    /// Capture before fetching `/next`, then pass to
+    /// `applyRemoteSubscriptionState` so stale responses can’t undo a local
+    /// toggle that happened in the meantime.
+    func subscriptionStateSnapshot() -> SubscriptionStateSnapshot {
+        SubscriptionStateSnapshot(
+            version: subscriptionVersion,
+            isMutating: inFlightSubscriptionChanges > 0
+        )
+    }
+
+    /// Applies the watch page’s authoritative subscribe state, including
+    /// `false`, so subscriptions removed on the web are reflected locally.
+    func applyRemoteSubscriptionState(
+        channelId: String,
+        isSubscribed: Bool,
+        snapshot: SubscriptionStateSnapshot
+    ) {
+        guard isSignedIn, !channelId.isEmpty else { return }
+        guard !snapshot.isMutating,
+              snapshot.version == subscriptionVersion else { return }
+
+        let wasSubscribed = subscribedChannelIds.contains(channelId)
+        guard wasSubscribed != isSubscribed else { return }
+
+        if isSubscribed {
+            subscribedChannelIds.insert(channelId)
+        } else {
+            subscribedChannelIds.remove(channelId)
+        }
+        persistSubscribedChannels()
+    }
+
+    func toggleSubscription(for channelId: String) async {
+        guard !channelId.isEmpty else { return }
+        guard isSignedIn else {
+            requestSignIn()
+            return
+        }
+
+        subscriptionVersion &+= 1
+        inFlightSubscriptionChanges += 1
+        defer {
+            inFlightSubscriptionChanges = max(0, inFlightSubscriptionChanges - 1)
+        }
+
+        let wasSubscribed = subscribedChannelIds.contains(channelId)
+        if wasSubscribed {
+            subscribedChannelIds.remove(channelId)
+        } else {
+            subscribedChannelIds.insert(channelId)
+        }
+        persistSubscribedChannels()
+
+        do {
+            if wasSubscribed {
+                _ = try await client.unsubscribe(channelId: channelId, client: .web)
+            } else {
+                _ = try await client.subscribe(channelId: channelId, client: .web)
+            }
+        } catch {
+            if wasSubscribed {
+                subscribedChannelIds.insert(channelId)
+            } else {
+                subscribedChannelIds.remove(channelId)
+            }
+            persistSubscribedChannels()
+            TopiLog.library.error(
+                "Subscription toggle failed for \(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
     func registerRemotePlayback(trackingUrl: String) async {
         guard isSignedIn, TopiSettings.shared.saveWatchHistory else { return }
         do {
@@ -272,6 +377,13 @@ final class YouTubeAccountSession {
     private func persistSavedVideos() {
         guard let data = try? JSONEncoder().encode(savedVideos) else { return }
         UserDefaults.standard.set(data, forKey: savedVideosDefaultsKey)
+    }
+
+    private func persistSubscribedChannels() {
+        UserDefaults.standard.set(
+            Array(subscribedChannelIds),
+            forKey: Self.subscribedChannelsDefaultsKey
+        )
     }
 
     private static func loadPersistedHistory(key: String) -> [YouTubeVideo] {

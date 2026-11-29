@@ -32,6 +32,7 @@ final class SubscriptionsModel {
             )
             videos = YouTubeFeedParser.videos(in: response)
             continuationToken = YouTubeFeedParser.continuation(in: response)
+            session.markSubscribedChannels(videos.compactMap(\.channelId))
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             if videos.isEmpty {
@@ -58,6 +59,7 @@ final class SubscriptionsModel {
             let newVideos = YouTubeFeedParser.videos(in: response)
             let existingIDs = Set(videos.map(\.videoId))
             videos.append(contentsOf: newVideos.filter { !existingIDs.contains($0.videoId) })
+            session.markSubscribedChannels(newVideos.compactMap(\.channelId))
             let nextToken = YouTubeFeedParser.continuation(in: response)
             continuationToken = (nextToken != token) ? nextToken : nil
         } catch {
