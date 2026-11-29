@@ -511,16 +511,7 @@ struct PersistentYouTubePlayerView: View {
         let shareURL = URL(string: "https://www.youtube.com/watch?v=\(video.videoId)")
 
         return HStack(spacing: 12) {
-            iconButton(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
-                       active: isLiked) {
-                TopiHaptics.selection()
-                Task { await session.toggleLike(for: video) }
-            }
-            iconButton(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",
-                       active: isDisliked) {
-                TopiHaptics.selection()
-                Task { await session.toggleDislike(for: video) }
-            }
+            likeDislikeCapsule(isLiked: isLiked, isDisliked: isDisliked, video: video)
             if let shareURL {
                 ShareLink(item: shareURL) {
                     Image(systemName: "square.and.arrow.up")
@@ -539,6 +530,48 @@ struct PersistentYouTubePlayerView: View {
                 showVideoDetails = true
             }
         }
+    }
+
+    /// YouTube's combined like/dislike pill: one capsule, divider, counts.
+    private func likeDislikeCapsule(isLiked: Bool, isDisliked: Bool, video: YouTubeVideo) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                TopiHaptics.selection()
+                Task { await session.toggleLike(for: video) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.system(size: 17))
+                    if let likes = playerManager.likeCountText, !likes.isEmpty {
+                        Text(likes)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(isLiked ? TopiTheme.link : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Rectangle()
+                .fill(TopiTheme.divider)
+                .frame(width: 1, height: 20)
+
+            Button {
+                TopiHaptics.selection()
+                Task { await session.toggleDislike(for: video) }
+            } label: {
+                Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    .font(.system(size: 17))
+                    .foregroundStyle(isDisliked ? TopiTheme.link : Color.primary)
+                    .frame(width: 40, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .background(TopiTheme.chip, in: Capsule())
     }
 
     private func iconButton(

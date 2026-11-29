@@ -16,6 +16,8 @@ struct VideoRowView: View {
 
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
+    @State private var showPlaylistPicker = false
+    @State private var showChannelSheet = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,6 +25,7 @@ struct VideoRowView: View {
                 thumbnail
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(alignment: .bottomTrailing) {
                         if let badge = durationBadgeText {
                             Text(badge)
@@ -38,9 +41,15 @@ struct VideoRowView: View {
             .buttonStyle(.plain)
 
             HStack(alignment: .top, spacing: 12) {
-                channelAvatar
-                    .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
-                    .clipShape(Circle())
+                Button {
+                    if video.channelId != nil { showChannelSheet = true }
+                } label: {
+                    channelAvatar
+                        .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(video.channelId == nil)
 
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -75,10 +84,22 @@ struct VideoRowView: View {
             .padding(.leading, TopiTheme.pagePadding)
             .padding(.trailing, 4)
         }
-        .padding(.bottom, 20)
+        .padding(.bottom, 8)
         .contentShape(Rectangle())
         .contextMenu {
             menuActions
+        }
+        .sheet(isPresented: $showPlaylistPicker) {
+            PlaylistPickerSheet(video: video)
+        }
+        .sheet(isPresented: $showChannelSheet) {
+            if let channelId = video.channelId {
+                ChannelView(
+                    channelId: channelId,
+                    title: video.channelTitle,
+                    avatarURL: video.channelAvatarURL
+                )
+            }
         }
     }
 
@@ -105,6 +126,14 @@ struct VideoRowView: View {
                 liked ? "Remove Like" : "Like Video",
                 systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup"
             )
+        }
+
+        Divider()
+
+        Button {
+            showPlaylistPicker = true
+        } label: {
+            Label("Save to Playlist", systemImage: "text.badge.plus")
         }
     }
 

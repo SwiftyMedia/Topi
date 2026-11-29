@@ -17,7 +17,8 @@ struct MiniPlayerBar: View {
 
     var body: some View {
         if let video = playerManager.currentVideo {
-            HStack(spacing: 10) {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
                 Button(action: onExpand) {
                     HStack(spacing: 10) {
                         YouTubeVideoThumbnail(url: thumbnailURL(for: video), placeholder: "play.rectangle")
@@ -65,13 +66,41 @@ struct MiniPlayerBar: View {
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+
+                progressBar
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
             .padding(.horizontal, 12)
             .padding(.bottom, 6)
         }
+    }
+
+    /// Thin progress strip along the bottom of the card. `positionSeconds`
+    /// ticks every 250ms via the controller's event timer, so this stays
+    /// live even while the full player is collapsed.
+    private var progressBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.15))
+                Rectangle()
+                    .fill(TopiTheme.link)
+                    .frame(width: geo.size.width * progressFraction)
+            }
+        }
+        .frame(height: 2)
+    }
+
+    private var progressFraction: Double {
+        let player = playerManager.player
+        guard player.durationSeconds > 0 else { return 0 }
+        return min(max(player.positionSeconds / player.durationSeconds, 0), 1)
     }
 
     private var isPlaying: Bool {

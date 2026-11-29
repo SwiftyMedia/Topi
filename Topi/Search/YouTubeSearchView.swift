@@ -9,6 +9,10 @@ import SwiftUI
 import SwiftyTube
 
 struct YouTubeSearchView: View {
+    /// Query submitted from the home tab's `.searchable` field; searched
+    /// once on appear.
+    var initialQuery: String? = nil
+
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var model = YouTubeSearchModel()
@@ -21,6 +25,12 @@ struct YouTubeSearchView: View {
             .searchable(text: $query, prompt: "Search YouTube")
             .onSubmit(of: .search) {
                 Task { await model.search(query: query, using: session) }
+            }
+            .task {
+                if let initialQuery, !initialQuery.isEmpty {
+                    query = initialQuery
+                    await model.search(query: initialQuery, using: session)
+                }
             }
     }
 

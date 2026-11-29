@@ -14,9 +14,11 @@ struct SubscriptionsView: View {
     @State private var model = SubscriptionsModel()
 
     var body: some View {
-        content
-            .navigationTitle("Subscriptions")
-            .navigationBarTitleDisplayMode(.inline)
+        NavigationStack {
+            content
+                .navigationTitle("Subscriptions")
+                .navigationBarTitleDisplayMode(.inline)
+        }
         .task(id: session.state) {
             if session.isSignedIn {
                 await model.refresh(using: session)

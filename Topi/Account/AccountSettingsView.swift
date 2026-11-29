@@ -22,6 +22,14 @@ struct AccountSettingsView: View {
             List {
                 accountSection
 
+                Section("Library") {
+                    NavigationLink {
+                        LibraryView()
+                    } label: {
+                        Label("You", systemImage: "person.crop.rectangle")
+                    }
+                }
+
                 Section("Playback") {
                     Picker(selection: $settings.videoQuality) {
                         ForEach(TopiVideoQuality.allCases) { quality in

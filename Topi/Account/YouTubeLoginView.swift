@@ -16,12 +16,18 @@ struct YouTubeLoginView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                // Same header style as Trop's TabHeaderView: large bold
+                // title with the account button on the right.
                 HStack(alignment: .center) {
-                    TopiWordmark()
+                    Text("Home")
+                        .font(.largeTitle)
+                        .fontWeight(.bold)
+
                     Spacer()
-                    TopBarActionCluster()
+
+                    accountAvatarButton
                 }
-                .padding(.horizontal, TopiTheme.pagePadding)
+                .padding(.horizontal)
                 .padding(.vertical, 8)
 
                 homeView
@@ -36,6 +42,45 @@ struct YouTubeLoginView: View {
                 break
             }
         }
+    }
+
+    private var accountAvatarButton: some View {
+        Button {
+            session.isShowingAccountSheet = true
+        } label: {
+            accountAvatar
+                .frame(width: 28, height: 28)
+                .clipShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var accountAvatar: some View {
+        if case .signedIn(let account) = session.state,
+           let thumbnailUrl = account.thumbnailUrl,
+           let url = URL(string: thumbnailUrl) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallbackAvatar
+                }
+            }
+        } else {
+            fallbackAvatar
+        }
+    }
+
+    private var fallbackAvatar: some View {
+        Circle()
+            .fill(Color(.systemGray4))
+            .overlay {
+                Text("T")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.white)
+            }
     }
 
     @ViewBuilder
@@ -71,6 +116,16 @@ struct YouTubeLoginView: View {
                             VideoRowView(video: video) {
                                 playerManager.playNow(video)
                             }
+                            .onAppear {
+                                if video.videoId == model.recommendations.last?.videoId {
+                                    Task { await model.loadMoreHome(using: session) }
+                                }
+                            }
+                        }
+
+                        if model.isLoadingMoreRecommendations {
+                            ProgressView()
+                                .padding(.vertical, 12)
                         }
                     }
                     .padding(.vertical, 12)

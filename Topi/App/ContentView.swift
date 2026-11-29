@@ -32,6 +32,14 @@ struct ContentView: View {
                 Image(systemName: "play.square.stack")
             }
 
+            Tab(value: AppTab.search) {
+                NavigationStack {
+                    YouTubeSearchView()
+                }
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+
         }
         .tint(.primary)
         .tabBarMinimizeBehavior(.never)
@@ -95,4 +103,5 @@ private enum AppTab: Hashable {
     case home
     case shorts
     case subscriptions
+    case search
 }

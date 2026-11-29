@@ -14,8 +14,13 @@ struct LibraryView: View {
     @State private var model = LibraryModel()
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
+                Section {
+                    profileHeader
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .listRowBackground(Color.clear)
+                }
+
                 Section("History") {
                     NavigationLink {
                         HistoryListView(model: model, onPlayVideo: { video in
@@ -36,6 +41,21 @@ struct LibraryView: View {
                     }
 
                     NavigationLink {
+                        PlaylistVideosView(
+                            playlistId: YouTubeFeeds.watchLaterPlaylistId,
+                            title: "Watch Later"
+                        )
+                    } label: {
+                        Label("Watch Later", systemImage: "clock")
+                    }
+
+                    NavigationLink {
+                        PlaylistsView()
+                    } label: {
+                        Label("Your Playlists", systemImage: "play.square.stack")
+                    }
+
+                    NavigationLink {
                         SavedListView(onPlayVideo: { video in
                             playerManager.playNow(video)
                         })
@@ -49,10 +69,9 @@ struct LibraryView: View {
                         Label("Subscriptions", systemImage: "person.2")
                     }
                 }
-            }
-            .navigationTitle("Library")
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .navigationTitle("You")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: session.state) {
             if session.isSignedIn {
                 async let h: () = model.refreshHistory(using: session)
@@ -62,6 +81,80 @@ struct LibraryView: View {
                 model.clearRemote()
             }
         }
+    }
+
+    /// YouTube's "You" header: avatar, display name and handle; tapping it
+    /// opens the account sheet (or sign-in when signed out).
+    private var profileHeader: some View {
+        Button {
+            if session.isSignedIn {
+                session.isShowingAccountSheet = true
+            } else {
+                session.requestSignIn()
+            }
+        } label: {
+            HStack(spacing: 14) {
+                profileAvatar
+                    .frame(width: 56, height: 56)
+                    .clipShape(Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.account?.name ?? "Guest")
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+
+                    if let handle = session.account?.channelHandle, !handle.isEmpty {
+                        Text("@\(handle)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if !session.isSignedIn {
+                        Text("Not signed in")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                if !session.isSignedIn {
+                    Text("Sign In")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var profileAvatar: some View {
+        if let thumbnailUrl = session.account?.thumbnailUrl,
+           let url = URL(string: thumbnailUrl) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    profileAvatarFallback
+                }
+            }
+        } else {
+            profileAvatarFallback
+        }
+    }
+
+    private var profileAvatarFallback: some View {
+        Circle()
+            .fill(TopiTheme.chip)
+            .overlay {
+                Image(systemName: "person.fill")
+                    .font(.title2)
+                    .foregroundStyle(TopiTheme.textSecondary)
+            }
     }
 }
 
