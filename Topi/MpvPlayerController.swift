@@ -1,3 +1,4 @@
+import AVFAudio
 import GLKit
 import Libmpv
 import Observation
@@ -45,6 +46,12 @@ final class MpvPlayerController {
     func configure() {
         guard !isConfigured else { return }
         isConfigured = true
+
+        // Playback category keeps audio running when the app is backgrounded
+        // or the screen is locked.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+
         guard let handle = mpv_create() else {
             state = .failed("Couldn’t create the MPV player.")
             return

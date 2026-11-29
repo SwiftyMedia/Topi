@@ -28,6 +28,7 @@ final class YouTubeAccountSession {
     private(set) var localHistory: [YouTubeVideo] = []
     private(set) var savedVideos: [YouTubeVideo] = []
     private(set) var subscribedChannelIds: Set<String> = []
+    private(set) var channelNotificationPreferences: [String: YouTubeNotificationPreference] = [:]
     private var subscriptionVersion = 0
     private var inFlightSubscriptionChanges = 0
     var isShowingWebLogin = false
@@ -38,6 +39,7 @@ final class YouTubeAccountSession {
     private let historyDefaultsKey = "topi.watchHistory.v1"
     private let savedVideosDefaultsKey = "topi.savedVideos.v1"
     private static let subscribedChannelsDefaultsKey = "topi.subscribedChannels.v1"
+    private static let notificationPrefsDefaultsKey = "topi.notificationPrefs.v1"
     private let maxLocalHistoryCount = 200
     private var hasLoadedSession = false
 
@@ -52,6 +54,10 @@ final class YouTubeAccountSession {
         self.subscribedChannelIds = Set(
             UserDefaults.standard.stringArray(forKey: Self.subscribedChannelsDefaultsKey) ?? []
         )
+        let storedPrefs = UserDefaults.standard.dictionary(forKey: Self.notificationPrefsDefaultsKey) ?? [:]
+        self.channelNotificationPreferences = storedPrefs.compactMapValues {
+            ($0 as? String).flatMap(YouTubeNotificationPreference.init(rawValue:))
+        }
     }
 
     var isSignedIn: Bool {
@@ -125,7 +131,9 @@ final class YouTubeAccountSession {
         likedVideoIds.removeAll()
         dislikedVideoIds.removeAll()
         subscribedChannelIds.removeAll()
+        channelNotificationPreferences.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.subscribedChannelsDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.notificationPrefsDefaultsKey)
         state = .signedOut
     }
 
@@ -320,6 +328,8 @@ final class YouTubeAccountSession {
         do {
             if wasSubscribed {
                 _ = try await client.unsubscribe(channelId: channelId, client: .web)
+                channelNotificationPreferences.removeValue(forKey: channelId)
+                persistNotificationPreferences()
             } else {
                 _ = try await client.subscribe(channelId: channelId, client: .web)
             }
@@ -332,6 +342,46 @@ final class YouTubeAccountSession {
             persistSubscribedChannels()
             TopiLog.library.error(
                 "Subscription toggle failed for \(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)"
+            )
+        }
+    }
+
+    // MARK: - Notification preferences
+
+    /// YouTube's default for new subscriptions is Personalized.
+    func notificationPreference(for channelId: String?) -> YouTubeNotificationPreference {
+        guard let channelId, !channelId.isEmpty else { return .personalized }
+        return channelNotificationPreferences[channelId] ?? .personalized
+    }
+
+    /// Optimistically applies the preference, then syncs it to YouTube via
+    /// `notification/modify_channel_preference`; rolls back on failure.
+    func setNotificationPreference(
+        _ preference: YouTubeNotificationPreference,
+        for channelId: String
+    ) async {
+        guard isSignedIn, !channelId.isEmpty else { return }
+        guard channelNotificationPreferences[channelId] != preference else { return }
+
+        let previous = channelNotificationPreferences[channelId]
+        channelNotificationPreferences[channelId] = preference
+        persistNotificationPreferences()
+
+        do {
+            _ = try await client.setChannelNotificationPreference(
+                channelId: channelId,
+                preference: preference,
+                client: .web
+            )
+        } catch {
+            if let previous {
+                channelNotificationPreferences[channelId] = previous
+            } else {
+                channelNotificationPreferences.removeValue(forKey: channelId)
+            }
+            persistNotificationPreferences()
+            TopiLog.library.error(
+                "Notification preference failed for \(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)"
             )
         }
     }
@@ -384,6 +434,11 @@ final class YouTubeAccountSession {
             Array(subscribedChannelIds),
             forKey: Self.subscribedChannelsDefaultsKey
         )
+    }
+
+    private func persistNotificationPreferences() {
+        let raw = channelNotificationPreferences.mapValues(\.rawValue)
+        UserDefaults.standard.set(raw, forKey: Self.notificationPrefsDefaultsKey)
     }
 
     private static func loadPersistedHistory(key: String) -> [YouTubeVideo] {

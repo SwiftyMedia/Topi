@@ -1,8 +1,10 @@
 import Foundation
+import MediaPlayer
 import Observation
 import OSLog
 import SwiftUI
 import SwiftyTube
+import UIKit
 
 @MainActor
 @Observable
@@ -16,6 +18,7 @@ final class TopiPlayerManager {
     private(set) var streamTarget: String?
     private(set) var captionTracks: [YouTubeCaptionTrack] = []
     private(set) var selectedCaptionTrack: YouTubeCaptionTrack?
+    private(set) var chapters: [YouTubeChapter] = []
 
     var isExpanded = false
     var isFullscreen = false
@@ -29,6 +32,9 @@ final class TopiPlayerManager {
     private var progressTask: Task<Void, Never>?
     private var resumePosition: Double?
     private let progressStore = PlaybackProgressStore.shared
+    private var remoteCommandTargets: [Any] = []
+    private var nowPlayingArtwork: MPMediaItemArtwork?
+    private var nowPlayingArtworkURL: String?
 
     func attach(session: YouTubeAccountSession) {
         self.session = session
@@ -58,7 +64,10 @@ final class TopiPlayerManager {
         }
 
         isExpanded = expand
+        setupRemoteCommands()
         startLoading(video: video, forceRefresh: false)
+        updateNowPlaying()
+        loadNowPlayingArtwork(for: video)
     }
 
     func togglePlayPause() {
@@ -68,12 +77,14 @@ final class TopiPlayerManager {
         } else {
             player.resume()
         }
+        updateNowPlaying()
     }
 
     func pauseForExternalPlayback() {
         if case .playing = player.state {
             player.pause()
             saveCurrentProgress()
+            updateNowPlaying()
         }
     }
 
@@ -103,15 +114,42 @@ final class TopiPlayerManager {
         commentsContinuation = nil
         captionTracks = []
         selectedCaptionTrack = nil
+        chapters = []
         resumePosition = nil
+        nowPlayingArtwork = nil
+        nowPlayingArtworkURL = nil
         isExpanded = false
         isFullscreen = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     // MARK: - Playback options
 
+    /// Seeks the current video to an absolute position in seconds.
+    func seek(to seconds: Double) {
+        player.seek(to: seconds)
+    }
+
+    /// Re-resolves the stream after a quality change, keeping the current
+    /// playback position instead of restarting the video.
+    func reloadStreamAtCurrentPosition() {
+        guard let video = currentVideo, streamTarget != nil else { return }
+        saveCurrentProgress()
+        let position = player.positionSeconds
+        if position.isFinite, position > 3 {
+            resumePosition = position
+        }
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await StreamCache.shared.remove(videoId: video.videoId)
+            await self.resolveAndPlay(video: video, forceRefresh: false)
+        }
+    }
+
     func applyPlaybackSpeed() {
         player.setSpeed(TopiSettings.shared.playbackSpeed)
+        updateNowPlaying()
     }
 
     func selectCaptionTrack(_ track: YouTubeCaptionTrack?) {
@@ -147,6 +185,7 @@ final class TopiPlayerManager {
         relatedVideos = []
         captionTracks = []
         selectedCaptionTrack = nil
+        chapters = []
 
         session?.recordWatch(video)
 
@@ -217,6 +256,7 @@ final class TopiPlayerManager {
             relatedVideos = watch.related.filter { !$0.isShort }
             likeCountText = watch.video?.likeCountText
             commentsContinuation = watch.commentsContinuation
+            chapters = watch.chapters
             if let isSubscribed = watch.isSubscribed,
                let channelId = watch.video?.channelId ?? video.channelId,
                let session,
@@ -259,6 +299,7 @@ final class TopiPlayerManager {
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             if Task.isCancelled { return }
             saveCurrentProgress()
+            updateNowPlaying()
         }
     }
 
@@ -272,6 +313,116 @@ final class TopiPlayerManager {
             progressStore.remove(for: video.videoId)
         } else {
             progressStore.save(position, for: video.videoId)
+        }
+    }
+
+    // MARK: - Now Playing & remote commands
+
+    private var isPlayingNow: Bool {
+        if case .playing = player.state { return true }
+        return false
+    }
+
+    private func setupRemoteCommands() {
+        guard remoteCommandTargets.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+
+        remoteCommandTargets.append(center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.currentVideo != nil else { return }
+                if !self.isPlayingNow {
+                    self.player.resume()
+                    self.updateNowPlaying()
+                }
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.isPlayingNow {
+                    self.player.pause()
+                    self.saveCurrentProgress()
+                    self.updateNowPlaying()
+                }
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlayPause() }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.seekForwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.seek(to: self.player.positionSeconds + 10)
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.seekBackwardCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.player.seek(to: max(self.player.positionSeconds - 10, 0))
+            }
+            return .success
+        })
+
+        remoteCommandTargets.append(center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            Task { @MainActor in self?.player.seek(to: event.positionTime) }
+            return .success
+        })
+
+        // Single-video playback: no next/previous track.
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+    }
+
+    private func updateNowPlaying() {
+        guard let video = currentVideo, streamTarget != nil else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        let position = max(player.positionSeconds, 0)
+        let duration = player.durationSeconds
+        let speed = TopiSettings.shared.playbackSpeed
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: video.title.isEmpty ? "Untitled video" : video.title,
+            MPMediaItemPropertyArtist: video.channelTitle ?? "YouTube",
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlayingNow ? speed : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1
+        ]
+        if duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        if video.isLive {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        }
+        if let artwork = nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func loadNowPlayingArtwork(for video: YouTubeVideo) {
+        guard let urlString = video.thumbnailURL,
+              let url = URL(string: urlString) else { return }
+        guard nowPlayingArtworkURL != urlString else { return }
+        nowPlayingArtworkURL = urlString
+        nowPlayingArtwork = nil
+        Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            updateNowPlaying()
         }
     }
 
