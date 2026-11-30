@@ -367,7 +367,7 @@ struct PersistentYouTubePlayerView: View {
                 if let channelId = video.channelId,
                    !channelId.isEmpty,
                    session.isSubscribed(channelId) {
-                    notificationBell(channelId: channelId)
+                    notificationBell(channelId: channelId, videoId: video.videoId)
                 }
 
                 Spacer(minLength: 8)
@@ -412,12 +412,12 @@ struct PersistentYouTubePlayerView: View {
         .opacity(isEnabled ? 1 : 0.5)
     }
 
-    private func notificationBell(channelId: String) -> some View {
+    private func notificationBell(channelId: String, videoId: String) -> some View {
         let preference = session.notificationPreference(for: channelId)
         return Menu {
             ForEach(YouTubeNotificationPreference.allCases, id: \.self) { option in
                 Button {
-                    Task { await session.setNotificationPreference(option, for: channelId) }
+                    Task { await session.setNotificationPreference(option, for: channelId, videoId: videoId) }
                 } label: {
                     if preference == option {
                         Label(notificationLabel(option), systemImage: "checkmark")

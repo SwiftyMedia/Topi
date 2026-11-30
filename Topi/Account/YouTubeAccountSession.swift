@@ -424,9 +424,13 @@ final class YouTubeAccountSession {
 
     /// Optimistically applies the preference, then syncs it to YouTube via
     /// `notification/modify_channel_preference`; rolls back on failure.
+    /// `videoId` should be one of the channel's videos when known (the
+    /// endpoint's params are minted per watch page); otherwise one is
+    /// resolved from the channel page.
     func setNotificationPreference(
         _ preference: YouTubeNotificationPreference,
-        for channelId: String
+        for channelId: String,
+        videoId: String? = nil
     ) async {
         guard isSignedIn, !channelId.isEmpty else { return }
         guard channelNotificationPreferences[channelId] != preference else { return }
@@ -436,7 +440,14 @@ final class YouTubeAccountSession {
         persistNotificationPreferences()
 
         do {
+            let resolvedVideoId: String
+            if let videoId {
+                resolvedVideoId = videoId
+            } else {
+                resolvedVideoId = try await channelVideoId(for: channelId)
+            }
             _ = try await client.setChannelNotificationPreference(
+                videoId: resolvedVideoId,
                 channelId: channelId,
                 preference: preference,
                 client: .web
@@ -452,6 +463,24 @@ final class YouTubeAccountSession {
                 "Notification preference failed for \(channelId, privacy: .public): \(error.localizedDescription, privacy: .public)"
             )
         }
+    }
+
+    /// Any video id on the channel's page — the notification endpoint's
+    /// params are minted per watch page, so one of its videos is required.
+    private func channelVideoId(for channelId: String) async throws -> String {
+        let json = try await client.browse(browseId: channelId, client: .web)
+        var stack: [Any] = [json]
+        while let node = stack.popLast() {
+            if let dict = node as? [String: Any] {
+                if let videoId = dict["videoId"] as? String, videoId.count == 11 {
+                    return videoId
+                }
+                stack.append(contentsOf: dict.values)
+            } else if let array = node as? [Any] {
+                stack.append(contentsOf: array)
+            }
+        }
+        throw AccountSessionError.channelVideoNotFound
     }
 
     // MARK: - Playlists
@@ -658,4 +687,5 @@ final class YouTubeAccountSession {
 
 private enum AccountSessionError: Error {
     case accountNotAvailable
+    case channelVideoNotFound
 }
