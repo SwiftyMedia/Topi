@@ -17,9 +17,10 @@ struct YouTubeShortsView: View {
 
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: router.path(for: .shorts)) {
             Group {
                 if model.videoIds.isEmpty && model.isLoading {
                     ProgressView()
@@ -40,12 +41,27 @@ struct YouTubeShortsView: View {
                         .background(TopiTheme.chipSelected, in: Capsule())
                     }
                 } else {
-                    pager
+                    ShortsPager(model: model, selectedIndex: $selectedIndex) {
+                        HStack {
+                            Spacer()
+                            NavigationLink(value: SearchRoute()) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 40, height: 40)
+                                    .background(.black.opacity(0.3), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Search")
+                            .padding(.trailing, TopiTheme.pagePadding)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .appDestinations()
         }
         .task {
             await model.load(using: session.client)
@@ -61,8 +77,21 @@ struct YouTubeShortsView: View {
             TopiOrientation.setPortrait()
         }
     }
+}
 
-    private var pager: some View {
+// MARK: - Pager
+
+/// The vertical pager, shared by the Shorts tab and a channel's Shorts.
+/// `topBar` sits over the top edge: search on the tab, back on a channel's.
+struct ShortsPager<TopBar: View>: View {
+    let model: YouTubeShortsModel
+    @Binding var selectedIndex: Int?
+    @ViewBuilder let topBar: () -> TopBar
+
+    @Environment(YouTubeAccountSession.self) private var session
+    @State private var isOnScreen = false
+
+    var body: some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(Array(model.videoIds.enumerated()), id: \.element) { index, videoId in
@@ -88,22 +117,12 @@ struct YouTubeShortsView: View {
                 .frame(height: 140)
                 .allowsHitTesting(false)
 
-                HStack {
-                    Spacer()
-                    NavigationLink {
-                        YouTubeSearchView()
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(.black.opacity(0.3), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, TopiTheme.pagePadding)
-                }
+                topBar()
             }
         }
+        // A page pushed on top, a tab switch or going back pauses the short.
+        .onAppear { isOnScreen = true }
+        .onDisappear { isOnScreen = false }
         .onChange(of: selectedIndex) { _, index in
             if let index, index > model.videoIds.count - 4 {
                 Task { await model.loadMore(using: session.client) }
@@ -118,7 +137,7 @@ struct YouTubeShortsView: View {
         let page = ShortsPageView(
             videoId: videoId,
             model: model,
-            playing: selectedIndex == index,
+            playing: isOnScreen && selectedIndex == index,
             preload: abs((selectedIndex ?? 0) - index) <= 1,
             wantsInfo: wantsInfo
         )
@@ -324,17 +343,17 @@ private struct ShortsPageView: View {
 
     private var meta: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                channelAvatar
-                    .frame(width: 32, height: 32)
-                    .clipShape(Circle())
-
-                if let channel = info?.video.channelTitle, !channel.isEmpty {
-                    Text(channel)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+            if let channelId = info?.video.channelId, !channelId.isEmpty {
+                NavigationLink(value: ChannelRoute(
+                    channelId: channelId,
+                    title: info?.video.channelTitle,
+                    avatarURL: info?.video.channelAvatarURL
+                )) {
+                    channelLabel
                 }
+                .buttonStyle(.plain)
+            } else {
+                channelLabel
             }
 
             if let title = info?.video.title, !title.isEmpty {
@@ -344,6 +363,22 @@ private struct ShortsPageView: View {
                     .lineLimit(2)
             }
         }
+    }
+
+    private var channelLabel: some View {
+        HStack(spacing: 8) {
+            channelAvatar
+                .frame(width: 32, height: 32)
+                .clipShape(Circle())
+
+            if let channel = info?.video.channelTitle, !channel.isEmpty {
+                Text(channel)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

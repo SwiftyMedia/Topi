@@ -8,6 +8,15 @@
 import SwiftUI
 import SwiftyTube
 
+/// The library's own pages. Pushed by value, like everything in a tab stack.
+enum LibraryRoute: Hashable {
+    case history
+    case likes
+    case playlists
+    case saved
+    case subscriptions
+}
+
 struct LibraryView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
@@ -23,56 +32,58 @@ struct LibraryView: View {
                 }
 
                 Section("History") {
-                    NavigationLink {
-                        HistoryListView(model: model, onPlayVideo: { video in
-                            playerManager.playNow(video)
-                        })
-                    } label: {
+                    NavigationLink(value: LibraryRoute.history) {
                         Label("Watch History", systemImage: "clock.arrow.circlepath")
                     }
                 }
 
                 Section("Library") {
-                    NavigationLink {
-                        LikesListView(model: model, onPlayVideo: { video in
-                            playerManager.playNow(video)
-                        })
-                    } label: {
+                    NavigationLink(value: LibraryRoute.likes) {
                         Label("Liked Videos", systemImage: "hand.thumbsup")
                     }
 
-                    NavigationLink {
-                        PlaylistVideosView(
-                            playlistId: YouTubeFeeds.watchLaterPlaylistId,
-                            title: "Watch Later"
-                        )
-                    } label: {
+                    NavigationLink(value: PlaylistRoute(
+                        playlistId: YouTubeFeeds.watchLaterPlaylistId,
+                        title: "Watch Later"
+                    )) {
                         Label("Watch Later", systemImage: "clock")
                     }
 
-                    NavigationLink {
-                        PlaylistsView()
-                    } label: {
+                    NavigationLink(value: LibraryRoute.playlists) {
                         Label("Your Playlists", systemImage: "play.square.stack")
                     }
 
-                    NavigationLink {
-                        SavedListView(onPlayVideo: { video in
-                            playerManager.playNow(video)
-                        })
-                    } label: {
+                    NavigationLink(value: LibraryRoute.saved) {
                         Label("Saved Videos", systemImage: "bookmark")
                     }
 
-                    NavigationLink {
-                        SubscribedChannelsView()
-                    } label: {
+                    NavigationLink(value: LibraryRoute.subscriptions) {
                         Label("Subscriptions", systemImage: "person.2")
                     }
                 }
         }
         .navigationTitle("You")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: LibraryRoute.self) { route in
+            switch route {
+            case .history:
+                HistoryListView(model: model, onPlayVideo: { video in
+                    playerManager.playNow(video)
+                })
+            case .likes:
+                LikesListView(model: model, onPlayVideo: { video in
+                    playerManager.playNow(video)
+                })
+            case .playlists:
+                PlaylistsView()
+            case .saved:
+                SavedListView(onPlayVideo: { video in
+                    playerManager.playNow(video)
+                })
+            case .subscriptions:
+                SubscribedChannelsView()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

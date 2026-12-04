@@ -13,7 +13,7 @@ import SwiftyTube
 struct SubscribedChannelsView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
-    @State private var selectedChannelId: String?
+    @Environment(AppRouter.self) private var router
 
     var body: some View {
         Group {
@@ -49,25 +49,15 @@ struct SubscribedChannelsView: View {
         }
         .navigationTitle("Subscriptions")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: Binding(
-            get: { selectedChannelId != nil },
-            set: { if !$0 { selectedChannelId = nil } }
-        )) {
-            if let channelId = selectedChannelId {
-                let info = session.channelSubscriptions[channelId]
-                ChannelView(
-                    channelId: channelId,
-                    title: info?.title,
-                    avatarURL: info?.thumbnailURL
-                )
-            }
-        }
     }
 
     private func channelRow(_ entry: (id: String, info: ChannelSubscriptionInfo)) -> some View {
         HStack(spacing: 12) {
             Button {
-                selectedChannelId = entry.id
+                router.openChannel(
+                    ChannelRoute(channelId: entry.id, title: entry.info.title, avatarURL: entry.info.thumbnailURL),
+                    player: playerManager
+                )
             } label: {
                 HStack(spacing: 12) {
                     avatar(info: entry.info)

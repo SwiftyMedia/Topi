@@ -11,13 +11,15 @@ import SwiftyTube
 struct SubscriptionsView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(AppRouter.self) private var router
     @State private var model = SubscriptionsModel()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: router.path(for: .subscriptions)) {
             content
                 .navigationTitle("Subscriptions")
                 .navigationBarTitleDisplayMode(.inline)
+                .appDestinations()
         }
         .task(id: session.state) {
             if session.isSignedIn {

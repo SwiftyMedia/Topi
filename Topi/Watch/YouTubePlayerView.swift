@@ -14,10 +14,10 @@ struct PersistentYouTubePlayerView: View {
 
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(AppRouter.self) private var router
     @State private var settings = TopiSettings.shared
     @State private var showControls = true
     @State private var showVideoDetails = false
-    @State private var showChannelSheet = false
     @State private var showPlaylistPicker = false
     @State private var liveChat = LiveChatModel()
     @State private var showLiveChat = false
@@ -188,15 +188,6 @@ struct PersistentYouTubePlayerView: View {
         .sheet(isPresented: $showVideoDetails) {
             if let video = playerManager.currentVideo {
                 VideoDetailsSheet(video: video)
-            }
-        }
-        .sheet(isPresented: $showChannelSheet) {
-            if let video = playerManager.currentVideo, let channelId = video.channelId {
-                ChannelView(
-                    channelId: channelId,
-                    title: video.channelTitle,
-                    avatarURL: video.channelAvatarURL
-                )
             }
         }
         .sheet(isPresented: $showPlaylistPicker) {
@@ -505,7 +496,11 @@ extension PersistentYouTubePlayerView {
     private func channelRow(video: YouTubeVideo) -> some View {
         HStack(spacing: 10) {
             Button {
-                showChannelSheet = true
+                guard let channelId = video.channelId else { return }
+                router.openChannel(
+                    ChannelRoute(channelId: channelId, title: video.channelTitle, avatarURL: video.channelAvatarURL),
+                    player: playerManager
+                )
             } label: {
                 HStack(spacing: 10) {
                     channelAvatar(video: video)
@@ -527,75 +522,10 @@ extension PersistentYouTubePlayerView {
             if let channelId = video.channelId,
                !channelId.isEmpty,
                session.isSubscribed(channelId) {
-                notificationBell(channelId: channelId, videoId: video.videoId)
+                NotificationBellMenu(channelId: channelId, videoId: video.videoId)
             }
 
-            subscribeButton(video: video)
-        }
-    }
-
-    private func subscribeButton(video: YouTubeVideo) -> some View {
-        let isSubscribed = session.isSubscribed(video.channelId)
-        let isEnabled = !(video.channelId ?? "").isEmpty
-
-        return Button {
-            guard let channelId = video.channelId, !channelId.isEmpty else { return }
-            TopiHaptics.impact(.medium)
-            Task {
-                await session.toggleSubscription(
-                    for: channelId,
-                    details: ChannelSubscriptionInfo(video: video)
-                )
-            }
-        } label: {
-            HStack(spacing: 4) {
-                if isSubscribed {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text(isSubscribed ? "Subscribed" : "Subscribe")
-                    .font(.system(size: 14, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .foregroundStyle(isSubscribed ? TopiTheme.textSecondary : TopiTheme.onChipSelected)
-            .padding(.horizontal, 14)
-            .frame(height: TopiTheme.pillHeight)
-            .background(isSubscribed ? TopiTheme.chip : TopiTheme.chipSelected, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.5)
-    }
-
-    private func notificationBell(channelId: String, videoId: String) -> some View {
-        let preference = session.notificationPreference(for: channelId)
-        return Menu {
-            ForEach(YouTubeNotificationPreference.allCases, id: \.self) { option in
-                Button {
-                    Task { await session.setNotificationPreference(option, for: channelId, videoId: videoId) }
-                } label: {
-                    if preference == option {
-                        Label(notificationLabel(option), systemImage: "checkmark")
-                    } else {
-                        Text(notificationLabel(option))
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: preference == .all ? "bell.fill" : "bell")
-                .font(.system(size: 18))
-                .foregroundStyle(Color.primary)
-                .frame(width: 30, height: 30)
-                .contentShape(Rectangle())
-        }
-    }
-
-    private func notificationLabel(_ preference: YouTubeNotificationPreference) -> String {
-        switch preference {
-        case .all: return "All"
-        case .personalized: return "Personalized"
-        case .none: return "None"
+            SubscribeButton(channelId: video.channelId, details: ChannelSubscriptionInfo(video: video))
         }
     }
 

@@ -54,12 +54,10 @@ struct PlaylistsView: View {
             } else {
                 List {
                     ForEach(playlists, id: \.playlistId) { playlist in
-                        NavigationLink {
-                            PlaylistVideosView(
-                                playlistId: playlist.playlistId,
-                                title: playlist.title
-                            )
-                        } label: {
+                        NavigationLink(value: PlaylistRoute(
+                            playlistId: playlist.playlistId,
+                            title: playlist.title
+                        )) {
                             playlistRow(playlist)
                         }
                     }

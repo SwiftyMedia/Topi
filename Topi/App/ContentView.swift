@@ -8,13 +8,13 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var selectedTab = AppTab.home
+    @State private var router = AppRouter()
     @State private var session = YouTubeAccountSession()
     @State private var playerManager = TopiPlayerManager()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: $router.selectedTab) {
             Tab(value: AppTab.home) {
                 YouTubeLoginView()
             } label: {
@@ -34,8 +34,9 @@ struct ContentView: View {
             }
 
             Tab(value: AppTab.library) {
-                NavigationStack {
+                NavigationStack(path: router.path(for: .library)) {
                     LibraryView()
+                        .appDestinations()
                 }
             } label: {
                 Image(systemName: "person.crop.circle")
@@ -43,8 +44,9 @@ struct ContentView: View {
             }
 
             Tab(value: AppTab.search) {
-                NavigationStack {
+                NavigationStack(path: router.path(for: .search)) {
                     YouTubeSearchView()
+                        .appDestinations()
                 }
             } label: {
                 Image(systemName: "magnifyingglass")
@@ -80,6 +82,7 @@ struct ContentView: View {
         .toastHost(bottomPadding: playerManager.currentVideo != nil && !playerManager.isExpanded ? 220 : 90)
         .environment(session)
         .environment(playerManager)
+        .environment(router)
         .task {
             playerManager.attach(session: session)
             await session.loadSavedSessionIfNeeded()
@@ -116,12 +119,4 @@ struct ContentView: View {
             }
         }
     }
-}
-
-private enum AppTab: Hashable {
-    case home
-    case shorts
-    case subscriptions
-    case library
-    case search
 }

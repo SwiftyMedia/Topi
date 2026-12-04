@@ -14,8 +14,8 @@ struct VideoDetailsSheet: View {
     let video: YouTubeVideo
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
-    @State private var linkedChannelId: String?
     @State private var linkedPlaylistId: String?
 
     private var details: YouTubeVideoDetails? {
@@ -152,14 +152,6 @@ struct VideoDetailsSheet: View {
                 PlaylistVideosView(playlistId: playlistId, title: "Playlist")
             }
         }
-        .sheet(isPresented: Binding(
-            get: { linkedChannelId != nil },
-            set: { if !$0 { linkedChannelId = nil } }
-        )) {
-            if let channelId = linkedChannelId {
-                ChannelView(channelId: channelId, title: nil, avatarURL: nil)
-            }
-        }
     }
 
     /// YouTube's three stat tiles: likes, views, upload date.
@@ -209,7 +201,9 @@ struct VideoDetailsSheet: View {
             )
             dismiss()
         case .openChannel(let channelId):
-            linkedChannelId = channelId
+            // The channel page opens in the tab under the player.
+            dismiss()
+            router.openChannel(ChannelRoute(channelId: channelId), player: playerManager)
         case .openPlaylist(let playlistId):
             linkedPlaylistId = playlistId
         case .openURL:

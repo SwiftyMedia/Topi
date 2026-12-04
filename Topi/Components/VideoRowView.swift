@@ -12,12 +12,14 @@ import SwiftyTube
 /// badge, then channel avatar, title, meta line and a ⋮ menu.
 struct VideoRowView: View {
     let video: YouTubeVideo
+    /// Off on the channel's own page, where avatar and name would repeat.
+    var showsChannel = true
     let onSelect: () -> Void
 
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(AppRouter.self) private var router
     @State private var showPlaylistPicker = false
-    @State private var showChannelSheet = false
 
     var body: some View {
         if session.isNotInterested(video.videoId) {
@@ -54,15 +56,25 @@ struct VideoRowView: View {
             .buttonStyle(.plain)
 
             HStack(alignment: .top, spacing: 12) {
-                Button {
-                    if video.channelId != nil { showChannelSheet = true }
-                } label: {
-                    channelAvatar
-                        .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
-                        .clipShape(Circle())
+                if showsChannel {
+                    Button {
+                        guard let channelId = video.channelId else { return }
+                        router.openChannel(
+                            ChannelRoute(
+                                channelId: channelId,
+                                title: video.channelTitle,
+                                avatarURL: video.channelAvatarURL
+                            ),
+                            player: playerManager
+                        )
+                    } label: {
+                        channelAvatar
+                            .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(video.channelId == nil)
                 }
-                .buttonStyle(.plain)
-                .disabled(video.channelId == nil)
 
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -105,15 +117,6 @@ struct VideoRowView: View {
         }
         .sheet(isPresented: $showPlaylistPicker) {
             PlaylistPickerSheet(video: video)
-        }
-        .sheet(isPresented: $showChannelSheet) {
-            if let channelId = video.channelId {
-                ChannelView(
-                    channelId: channelId,
-                    title: video.channelTitle,
-                    avatarURL: video.channelAvatarURL
-                )
-            }
         }
     }
 
@@ -230,7 +233,7 @@ struct VideoRowView: View {
 
     private var metadataLine: String? {
         let parts = [
-            video.channelTitle,
+            showsChannel ? video.channelTitle : nil,
             video.shortViewCountText ?? video.viewCountText,
             video.publishedTimeText
         ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -33,9 +33,21 @@ final class YouTubeShortsModel {
     private var infos: [String: ShortInfo] = [:]
     /// Rows SwiftyTube parsed from the reel feed's embedded player responses.
     private var prefetched: [String: YouTubeVideo] = [:]
+    /// A given list, like a channel's Shorts: no feed to load or page.
+    private var isFixedList = false
+
+    init() {}
+
+    init(videos: [YouTubeVideo]) {
+        var seen = Set<String>()
+        videoIds = videos.map(\.videoId).filter { seen.insert($0).inserted }
+        didLoadInitial = true
+        isFixedList = true
+        remember(videos)
+    }
 
     func load(using client: InnerTubeClient) async {
-        guard !isLoading else { return }
+        guard !isFixedList, !isLoading else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }

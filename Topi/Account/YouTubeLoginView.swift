@@ -11,10 +11,11 @@ import SwiftyTube
 struct YouTubeLoginView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(AppRouter.self) private var router
     @State private var model = YouTubeLoginModel()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: router.path(for: .home)) {
             VStack(spacing: 0) {
                 // Same header style as Trop's TabHeaderView: large bold
                 // title with the account button on the right.
@@ -33,6 +34,7 @@ struct YouTubeLoginView: View {
                 homeView
             }
             .toolbar(.hidden, for: .navigationBar)
+            .appDestinations()
         }
         .task(id: session.state) {
             switch session.state {
