@@ -71,9 +71,7 @@ struct LibraryView: View {
                     playerManager.playNow(video)
                 })
             case .likes:
-                LikesListView(model: model, onPlayVideo: { video in
-                    playerManager.playNow(video)
-                })
+                LikesListView(model: model)
             case .playlists:
                 PlaylistsView()
             case .saved:
@@ -327,7 +325,6 @@ struct LikesListView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @Bindable var model: LibraryModel
-    let onPlayVideo: (YouTubeVideo) -> Void
 
     var body: some View {
         Group {
@@ -373,9 +370,15 @@ struct LikesListView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 20) {
-                        ForEach(model.likedVideos, id: \.videoId) { video in
+                        PlaylistPlayButtons {
+                            playLikes(from: 0)
+                        } onShuffle: {
+                            playLikes(from: 0, shuffled: true)
+                        }
+
+                        ForEach(Array(model.likedVideos.enumerated()), id: \.element.videoId) { index, video in
                             VideoRowView(video: video) {
-                                onPlayVideo(video)
+                                playLikes(from: index)
                             }
                             .onAppear {
                                 if video.videoId == model.likedVideos.last?.videoId {
@@ -398,5 +401,24 @@ struct LikesListView: View {
         }
         .navigationTitle("Liked Videos")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // Opening this before the You tab's load finished cancels that
+            // load; fetch here so the list isn't left empty.
+            if model.likedVideos.isEmpty, model.likesError == nil {
+                await model.refreshLikes(using: session)
+            }
+        }
+    }
+
+    /// Liked videos are the "LL" playlist: play on through them.
+    private func playLikes(from index: Int, shuffled: Bool = false) {
+        playerManager.playPlaylist(
+            id: YouTubeFeeds.likedVideosPlaylistId,
+            title: "Liked Videos",
+            videos: model.likedVideos,
+            startAt: index,
+            continuation: model.likesContinuation,
+            shuffled: shuffled
+        )
     }
 }

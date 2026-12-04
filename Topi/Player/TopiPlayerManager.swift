@@ -16,8 +16,12 @@ import UIKit
 @MainActor
 @Observable
 final class TopiPlayerManager {
-    private(set) var currentVideo: YouTubeVideo?
-    private(set) var relatedVideos: [YouTubeVideo] = []
+    private(set) var currentVideo: YouTubeVideo? {
+        didSet { updateTrackCommands() }
+    }
+    private(set) var relatedVideos: [YouTubeVideo] = [] {
+        didSet { updateTrackCommands() }
+    }
     private(set) var commentsContinuation: String?
     private(set) var likeCountText: String?
     private(set) var isLoadingStream = false
@@ -34,9 +38,18 @@ final class TopiPlayerManager {
     /// YouTube's reason a live stream has no chat.
     private(set) var chatUnavailableMessage: String?
     /// Videos queued with "Play next" or "Add to queue". They play before
-    /// autoplay picks a related video.
+    /// the playlist carries on or autoplay picks a related video.
     private(set) var queue: [YouTubeVideo] = [] {
-        didSet { updateQueueCommands() }
+        didSet { updateTrackCommands() }
+    }
+    /// The playlist being played through, when playback started from one.
+    private(set) var playlist: PlaybackPlaylist? {
+        didSet { updateTrackCommands() }
+    }
+    private(set) var isLoadingMorePlaylist = false
+    /// Videos played before the current one, newest last, for Previous.
+    private(set) var history: [YouTubeVideo] = [] {
+        didSet { updateTrackCommands() }
     }
     /// Token for the next batch of related videos.
     private(set) var relatedContinuation: String?
@@ -74,10 +87,37 @@ final class TopiPlayerManager {
 
     // MARK: - Playback
 
+    /// Plays `video` now. Leaves the playlist being played unless the
+    /// video is in it.
     /// - Parameter startAt: Start position in seconds (e.g. a timestamp
     ///   link); overrides the saved resume position.
     func playNow(_ video: YouTubeVideo, expand: Bool = true, startAt: Double? = nil) {
+        if var list = playlist {
+            if let index = list.videos.firstIndex(where: { $0.videoId == video.videoId }) {
+                list.index = index
+                playlist = list
+            } else {
+                playlist = nil
+            }
+        }
+        begin(video, expand: expand, startAt: startAt)
+    }
+
+    /// Starts `video`, leaving the playlist as it is. `remembersCurrent`
+    /// adds the video being left to the Previous history.
+    private func begin(
+        _ video: YouTubeVideo,
+        expand: Bool,
+        startAt: Double? = nil,
+        remembersCurrent: Bool = true
+    ) {
         saveCurrentProgress()
+        if remembersCurrent, let current = currentVideo, current.videoId != video.videoId {
+            history.append(current)
+            if history.count > Self.historyLimit {
+                history.removeFirst(history.count - Self.historyLimit)
+            }
+        }
         currentVideo = video
         queue.removeAll { $0.videoId == video.videoId }
 
@@ -105,6 +145,7 @@ final class TopiPlayerManager {
         startLoading(video: video, forceRefresh: false)
         updateNowPlaying()
         loadNowPlayingArtwork(for: video)
+        prefetchPlaylistIfNeeded()
     }
 
     func togglePlayPause() {
@@ -157,6 +198,8 @@ final class TopiPlayerManager {
         liveChat = nil
         chatUnavailableMessage = nil
         queue = []
+        playlist = nil
+        history = []
         relatedContinuation = nil
         resumePosition = nil
         lastSkip = nil
@@ -212,21 +255,10 @@ final class TopiPlayerManager {
         }
     }
 
-    /// When the current video ends: the queue first, then, with autoplay
-    /// on, the first related video that isn't the one that just finished
-    /// and wasn't marked "Not interested".
+    /// When the current video ends, the next one plays: see `advance`.
     private func autoplayNextIfNeeded() {
-        guard let current = currentVideo, streamTarget != nil else { return }
-        if !queue.isEmpty {
-            playNextInQueue()
-            return
-        }
-        guard TopiSettings.shared.autoplayNext, !current.isLive else { return }
-        guard let next = relatedVideos.first(where: {
-            $0.videoId != current.videoId && session?.isNotInterested($0.videoId) != true
-        }) else { return }
-        TopiLog.player.debug("Autoplaying next: \(next.videoId, privacy: .public)")
-        playNow(next, expand: isExpanded)
+        guard currentVideo != nil, streamTarget != nil else { return }
+        advance(userInitiated: false)
     }
 
     private func resolveAndPlay(video: YouTubeVideo, forceRefresh: Bool) async {
@@ -467,17 +499,23 @@ final class TopiPlayerManager {
             return .success
         })
 
-        // Next track plays the queue; there's no previous track.
         remoteCommandTargets.append(center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.playNextInQueue() }
+            Task { @MainActor in self?.playNextVideo() }
             return .success
         })
-        center.previousTrackCommand.isEnabled = false
-        updateQueueCommands()
+        remoteCommandTargets.append(center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.playPreviousVideo() }
+            return .success
+        })
+        updateTrackCommands()
     }
 
-    private func updateQueueCommands() {
-        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = !queue.isEmpty
+    private func updateTrackCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = hasNextVideo
+        // Previous always does something: with nothing before the video,
+        // it starts it over.
+        center.previousTrackCommand.isEnabled = currentVideo != nil
     }
 
     private func updateNowPlaying() {
@@ -504,6 +542,10 @@ final class TopiPlayerManager {
         }
         if let artwork = nowPlayingArtwork {
             info[MPMediaItemPropertyArtwork] = artwork
+        }
+        if let playlist, playlist.current?.videoId == video.videoId {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = playlist.index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = playlist.videos.count
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
@@ -559,9 +601,11 @@ extension TopiPlayerManager {
         queue = []
     }
 
-    func playNextInQueue() {
-        guard !queue.isEmpty else { return }
-        playNow(queue.removeFirst(), expand: isExpanded)
+    /// Plays a queued video now. The playlist, if any, carries on after
+    /// the queue.
+    func playFromQueue(_ video: YouTubeVideo) {
+        queue.removeAll { $0.videoId == video.videoId }
+        begin(video, expand: isExpanded)
     }
 
     private func enqueue(_ video: YouTubeVideo, insert: () -> Void) -> QueueResult {
@@ -606,6 +650,240 @@ extension TopiPlayerManager {
             guard added.isEmpty, let next = relatedContinuation else { return }
             token = next
         }
+    }
+}
+
+// MARK: - Next, previous and playlists
+
+/// A playlist being played through, in play order (shuffled or not).
+struct PlaybackPlaylist: Equatable {
+    let id: String
+    let title: String
+    var videos: [YouTubeVideo]
+    /// The playlist video playing, or the last one that did while queued
+    /// videos play.
+    var index: Int
+    /// Loads the rest of a long playlist as playback gets near the end.
+    var continuation: String?
+    let isShuffled: Bool
+
+    var current: YouTubeVideo? {
+        videos.indices.contains(index) ? videos[index] : nil
+    }
+
+    var hasNext: Bool {
+        index + 1 < videos.count || continuation != nil
+    }
+}
+
+extension TopiPlayerManager {
+    fileprivate static let historyLimit = 50
+
+    /// Something would play on Next: a queued video, the playlist's next
+    /// one, or a related video.
+    var hasNextVideo: Bool {
+        !queue.isEmpty || playlist?.hasNext == true || nextRelatedVideo != nil
+    }
+
+    /// There's a video to go back to (not counting starting this one over).
+    var hasPreviousVideo: Bool {
+        !history.isEmpty || (isOnPlaylistItem && (playlist?.index ?? 0) > 0)
+    }
+
+    /// Next: the queue, then the playlist, then the first related video.
+    func playNextVideo() {
+        advance(userInitiated: true)
+    }
+
+    /// Starts the video over when it's a few seconds in. Otherwise goes
+    /// back: to the playlist's previous video, or the one played before.
+    func playPreviousVideo() {
+        if currentVideo?.isLive != true, (playbackPosition ?? 0) > 3 {
+            seek(to: 0)
+            return
+        }
+        if isOnPlaylistItem, let list = playlist, list.index > 0 {
+            let target = list.videos[list.index - 1]
+            if history.last?.videoId == target.videoId {
+                history.removeLast()
+            }
+            playPlaylistItem(at: list.index - 1, remembersCurrent: false)
+            return
+        }
+        if let previous = history.popLast() {
+            // Going back into the playlist keeps its position in step.
+            if var list = playlist,
+               let index = list.videos.firstIndex(where: { $0.videoId == previous.videoId }) {
+                list.index = index
+                playlist = list
+            }
+            begin(previous, expand: isExpanded, remembersCurrent: false)
+            return
+        }
+        seek(to: 0)
+    }
+
+    /// What follows the current video: queued videos first, then the
+    /// playlist (both regardless of the autoplay setting), then the first
+    /// related video, when Next was pressed or autoplay is on.
+    fileprivate func advance(userInitiated: Bool) {
+        if !queue.isEmpty {
+            begin(queue.removeFirst(), expand: isExpanded)
+            return
+        }
+        if let list = playlist {
+            if list.index + 1 < list.videos.count {
+                playPlaylistItem(at: list.index + 1, remembersCurrent: true)
+                return
+            }
+            if list.continuation != nil {
+                let videoId = currentVideo?.videoId
+                Task {
+                    await loadMorePlaylist()
+                    guard currentVideo?.videoId == videoId, let list = playlist else { return }
+                    if list.index + 1 < list.videos.count {
+                        playPlaylistItem(at: list.index + 1, remembersCurrent: true)
+                    } else {
+                        finishPlaylist(userInitiated: userInitiated)
+                    }
+                }
+                return
+            }
+            finishPlaylist(userInitiated: userInitiated)
+            return
+        }
+        playRelated(userInitiated: userInitiated)
+    }
+
+    /// The playlist ran out: leave it, and carry on as after a single video.
+    private func finishPlaylist(userInitiated: Bool) {
+        playlist = nil
+        playRelated(userInitiated: userInitiated)
+    }
+
+    private func playRelated(userInitiated: Bool) {
+        guard userInitiated || (TopiSettings.shared.autoplayNext && currentVideo?.isLive != true),
+              let next = nextRelatedVideo else { return }
+        TopiLog.player.debug("Playing related next: \(next.videoId, privacy: .public)")
+        begin(next, expand: isExpanded)
+    }
+
+    /// The first related video that isn't this one, wasn't marked "Not
+    /// interested" and wasn't just watched (related lists usually lead
+    /// straight back to the previous video).
+    private var nextRelatedVideo: YouTubeVideo? {
+        guard let current = currentVideo else { return nil }
+        let recent = Set(history.suffix(10).map(\.videoId))
+        return relatedVideos.first {
+            $0.videoId != current.videoId
+                && !recent.contains($0.videoId)
+                && session?.isNotInterested($0.videoId) != true
+        }
+    }
+
+    private var isOnPlaylistItem: Bool {
+        guard let current = playlist?.current, let video = currentVideo else { return false }
+        return current.videoId == video.videoId
+    }
+
+    // MARK: - Playlists
+
+    /// Plays a playlist from `index`, or shuffled, then keeps going through
+    /// it. `continuation` loads the rest of a long playlist as it's reached.
+    func playPlaylist(
+        id: String,
+        title: String,
+        videos: [YouTubeVideo],
+        startAt index: Int = 0,
+        continuation: String? = nil,
+        shuffled: Bool = false
+    ) {
+        guard !videos.isEmpty else { return }
+        var items = videos
+        var start = min(max(index, 0), items.count - 1)
+        if shuffled {
+            items.shuffle()
+            start = 0
+        }
+        playlist = PlaybackPlaylist(
+            id: id,
+            title: title,
+            videos: items,
+            index: start,
+            continuation: continuation,
+            isShuffled: shuffled
+        )
+        begin(items[start], expand: true)
+    }
+
+    /// Loads a playlist's first page and plays it. False when it couldn't
+    /// be loaded or has no playable videos.
+    func playPlaylist(id: String, title: String, shuffled: Bool) async -> Bool {
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        let plainId = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+        do {
+            let json = try await client.browse(browseId: YouTubeFeeds.playlistBrowseId(plainId), client: .web)
+            let videos = YouTubeFeedParser.videos(in: json).filter { !$0.isShort }
+            guard !videos.isEmpty else { return false }
+            playPlaylist(
+                id: id,
+                title: title,
+                videos: videos,
+                continuation: YouTubeFeedParser.continuation(in: json),
+                shuffled: shuffled
+            )
+            return true
+        } catch {
+            TopiLog.player.error("Playlist load failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Jumps to a video in the playlist being played.
+    func playPlaylistItem(at index: Int) {
+        playPlaylistItem(at: index, remembersCurrent: true)
+    }
+
+    private func playPlaylistItem(at index: Int, remembersCurrent: Bool) {
+        guard var list = playlist, list.videos.indices.contains(index) else { return }
+        list.index = index
+        playlist = list
+        begin(list.videos[index], expand: isExpanded, remembersCurrent: remembersCurrent)
+    }
+
+    /// Stops playing through the playlist; the current video keeps playing.
+    func exitPlaylist() {
+        playlist = nil
+    }
+
+    /// Appends the playlist's next page. A shuffled playlist shuffles the
+    /// new videos in after the ones already lined up.
+    func loadMorePlaylist() async {
+        guard !isLoadingMorePlaylist, let list = playlist, let token = list.continuation else { return }
+        isLoadingMorePlaylist = true
+        defer { isLoadingMorePlaylist = false }
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        do {
+            let json = try await client.browse(continuation: token, client: .web)
+            guard var current = playlist, current.id == list.id, current.continuation == token else { return }
+            var seen = Set(current.videos.map(\.videoId))
+            var added = YouTubeFeedParser.videos(in: json).filter { !$0.isShort && seen.insert($0.videoId).inserted }
+            if current.isShuffled {
+                added.shuffle()
+            }
+            current.videos += added
+            let next = YouTubeFeedParser.continuation(in: json)
+            current.continuation = next == token ? nil : next
+            playlist = current
+        } catch {
+            TopiLog.player.debug("Playlist continuation failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Loads more of a long playlist a few videos before the end.
+    fileprivate func prefetchPlaylistIfNeeded() {
+        guard let list = playlist, list.continuation != nil, list.index >= list.videos.count - 3 else { return }
+        Task { await loadMorePlaylist() }
     }
 }
 

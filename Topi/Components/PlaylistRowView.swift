@@ -15,6 +15,8 @@ struct PlaylistRowView: View {
     /// Shows who made the playlist (off on that channel's own page).
     var showsChannel = false
 
+    @Environment(TopiPlayerManager.self) private var playerManager
+
     var body: some View {
         NavigationLink(value: PlaylistRoute(playlistId: playlist.playlistId, title: playlist.title)) {
             HStack(alignment: .top, spacing: 12) {
@@ -46,6 +48,23 @@ struct PlaylistRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button("Play All", systemImage: "play.fill") { play(shuffled: false) }
+            Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }
+        }
+    }
+
+    private func play(shuffled: Bool) {
+        Task {
+            let started = await playerManager.playPlaylist(
+                id: playlist.playlistId,
+                title: playlist.title,
+                shuffled: shuffled
+            )
+            if !started {
+                ToastCenter.shared.show("This playlist couldn’t be played")
+            }
+        }
     }
 
     /// A 16:9 thumbnail with a second card peeking out above it, the way

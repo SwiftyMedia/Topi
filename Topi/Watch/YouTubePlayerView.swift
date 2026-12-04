@@ -125,6 +125,10 @@ struct PersistentYouTubePlayerView: View {
                     }
                 }
 
+                if playerManager.playlist != nil {
+                    PlaylistPanelSection()
+                }
+
                 if playerManager.liveChat != nil {
                     Section {
                         LiveChatPreview(model: liveChat) { showLiveChat = true }
@@ -318,12 +322,32 @@ struct PersistentYouTubePlayerView: View {
 
     private var transportBar: some View {
         HStack(spacing: 18) {
+            if playerManager.hasPreviousVideo {
+                Button {
+                    playerManager.playPreviousVideo()
+                } label: {
+                    Image(systemName: "backward.end.fill")
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("Previous video")
+            }
+
             Button {
                 playerManager.togglePlayPause()
             } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(.title3.weight(.semibold))
                     .frame(width: 34, height: 34)
+            }
+
+            if playerManager.hasNextVideo {
+                Button {
+                    playerManager.playNextVideo()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("Next video")
             }
 
             if case .buffering = playerManager.player.state {

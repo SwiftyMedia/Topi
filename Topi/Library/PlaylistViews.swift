@@ -206,9 +206,15 @@ struct PlaylistVideosView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 20) {
-                        ForEach(model.videos, id: \.videoId) { video in
+                        PlaylistPlayButtons {
+                            play(from: 0)
+                        } onShuffle: {
+                            play(from: 0, shuffled: true)
+                        }
+
+                        ForEach(Array(model.videos.enumerated()), id: \.element.videoId) { index, video in
                             VideoRowView(video: video) {
-                                playerManager.playNow(video)
+                                play(from: index)
                             }
                             .onAppear {
                                 if video.videoId == model.videos.last?.videoId {
@@ -237,6 +243,18 @@ struct PlaylistVideosView: View {
             await model.load(playlistId: playlistId, using: session)
         }
     }
+
+    /// Plays the playlist from a video, and on through the rest of it.
+    private func play(from index: Int, shuffled: Bool = false) {
+        playerManager.playPlaylist(
+            id: playlistId,
+            title: title,
+            videos: model.videos,
+            startAt: index,
+            continuation: model.continuation,
+            shuffled: shuffled
+        )
+    }
 }
 
 @MainActor
@@ -247,7 +265,8 @@ final class PlaylistModel {
     private(set) var isLoadingMore = false
     private(set) var errorMessage: String?
 
-    private var continuation: String?
+    /// The next page, handed to the player so playback can go past it.
+    private(set) var continuation: String?
     private var loadedPlaylistId: String?
 
     func load(playlistId: String, using session: YouTubeAccountSession, refresh: Bool = false) async {

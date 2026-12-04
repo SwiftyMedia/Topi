@@ -17,7 +17,7 @@ struct UpNextSection: View {
         Section {
             ForEach(playerManager.queue, id: \.videoId) { video in
                 QueueRow(video: video) {
-                    playerManager.playNow(video)
+                    playerManager.playFromQueue(video)
                 } onRemove: {
                     withAnimation { playerManager.removeFromQueue(video.videoId) }
                 }
