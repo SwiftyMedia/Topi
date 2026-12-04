@@ -168,16 +168,21 @@ final class CommentsService {
 
     // MARK: - Private
 
+    /// Only a watch page with no comments section means they're turned off.
+    /// A failed or cancelled request is passed on as is: reporting it as
+    /// "turned off" made a superseded load flash that message.
     private func initialCommentsToken(videoId: String) async throws -> String {
+        let json: [String: Any]
         do {
-            let json = try await client.next(videoId: videoId, client: .web)
-            if let token = CommentsParser.findInitialCommentsToken(in: json) {
-                return token
-            }
+            json = try await client.next(videoId: videoId, client: .web)
         } catch {
             TopiLog.comments.debug("Comments token lookup failed: \(error.localizedDescription)")
+            throw error
         }
-        throw CommentsError.disabled
+        guard let token = CommentsParser.findInitialCommentsToken(in: json) else {
+            throw CommentsError.disabled
+        }
+        return token
     }
 
     private func fetchPage(continuation: String) async throws -> CommentsPage {

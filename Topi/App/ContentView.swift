@@ -76,6 +76,8 @@ struct ContentView: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
+        // Above the tab bar, and above the mini player when it's showing.
+        .toastHost(bottomPadding: playerManager.currentVideo != nil && !playerManager.isExpanded ? 220 : 90)
         .environment(session)
         .environment(playerManager)
         .task {

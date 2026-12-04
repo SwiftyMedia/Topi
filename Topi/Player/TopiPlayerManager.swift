@@ -33,6 +33,21 @@ final class TopiPlayerManager {
     private(set) var liveChat: LiveChatSource?
     /// YouTube's reason a live stream has no chat.
     private(set) var chatUnavailableMessage: String?
+    /// Videos queued with "Play next" or "Add to queue". They play before
+    /// autoplay picks a related video.
+    private(set) var queue: [YouTubeVideo] = [] {
+        didSet { updateQueueCommands() }
+    }
+    /// Token for the next batch of related videos.
+    private(set) var relatedContinuation: String?
+    private(set) var isLoadingMoreRelated = false
+
+    enum QueueResult {
+        /// Nothing was playing, so it started right away.
+        case playing
+        case queued
+        case alreadyPlaying
+    }
 
     var isExpanded = false
     var isFullscreen = false
@@ -45,6 +60,9 @@ final class TopiPlayerManager {
     private var captionsTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
     private var resumePosition: Double?
+    /// Where the last skip went. mpv reports the new position a moment
+    /// later, so quick repeated skips build on this instead.
+    private var lastSkip: (target: Double, at: Date)?
     private let progressStore = PlaybackProgressStore.shared
     private var remoteCommandTargets: [Any] = []
     private var nowPlayingArtwork: MPMediaItemArtwork?
@@ -61,6 +79,7 @@ final class TopiPlayerManager {
     func playNow(_ video: YouTubeVideo, expand: Bool = true, startAt: Double? = nil) {
         saveCurrentProgress()
         currentVideo = video
+        queue.removeAll { $0.videoId == video.videoId }
 
         let savedPosition = progressStore.position(for: video.videoId)
         if video.isLive {
@@ -137,98 +156,15 @@ final class TopiPlayerManager {
         videoDetails = nil
         liveChat = nil
         chatUnavailableMessage = nil
+        queue = []
+        relatedContinuation = nil
         resumePosition = nil
+        lastSkip = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkURL = nil
         isExpanded = false
         isFullscreen = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-    }
-
-    // MARK: - Playback options
-
-    /// Where the current video is, in seconds; nil while its stream is still
-    /// loading (the player may still report the previous video's position).
-    var playbackPosition: TimeInterval? {
-        guard streamTarget != nil else { return nil }
-        switch player.state {
-        case .playing, .paused, .buffering:
-            return player.positionSeconds
-        case .idle, .loading, .failed:
-            return nil
-        }
-    }
-
-    /// Seeks the current video to an absolute position in seconds.
-    func seek(to seconds: Double) {
-        player.seek(to: seconds)
-    }
-
-    /// Re-resolves the stream after a quality change, keeping the current
-    /// playback position instead of restarting the video.
-    func reloadStreamAtCurrentPosition() {
-        guard let video = currentVideo, streamTarget != nil else { return }
-        saveCurrentProgress()
-        let position = player.positionSeconds
-        if position.isFinite, position > 3 {
-            resumePosition = position
-        }
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
-            guard let self else { return }
-            await StreamCache.shared.remove(videoId: video.videoId)
-            await self.resolveAndPlay(video: video, forceRefresh: false)
-        }
-    }
-
-    func applyPlaybackSpeed() {
-        player.setSpeed(playbackSpeed)
-        updateNowPlaying()
-    }
-
-    /// Live streams always play at 1x: faster would just stall at the live edge.
-    private var playbackSpeed: Double {
-        currentVideo?.isLive == true ? 1 : TopiSettings.shared.playbackSpeed
-    }
-
-    /// "This live event will begin in 3 hours. Starts Dec 5 at 4:00 AM."
-    private static func upcomingMessage(_ error: UpcomingLiveStreamError) -> String {
-        var parts: [String] = []
-        if let reason = error.reason, !reason.isEmpty {
-            parts.append(reason)
-        }
-        if let start = error.scheduledStartTime {
-            let date = start.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-            parts.append("Starts \(date).")
-        }
-        return parts.isEmpty ? "This live stream hasn’t started yet." : parts.joined(separator: " ")
-    }
-
-    /// Switches the current video to live handling once the stream or the
-    /// watch page says it's broadcasting; feed rows don't always know.
-    private func markCurrentVideoLive(_ videoId: String) {
-        guard var video = currentVideo, video.videoId == videoId, !video.isLive else { return }
-        video.isLive = true
-        currentVideo = video
-        resumePosition = nil
-        progressStore.remove(for: videoId)
-        player.setSpeed(1)
-        updateNowPlaying()
-    }
-
-    func selectCaptionTrack(_ track: YouTubeCaptionTrack?) {
-        guard let track else {
-            selectedCaptionTrack = nil
-            player.clearSubtitles()
-            return
-        }
-        guard let baseURL = track.baseURL,
-              let url = Self.webVTTURL(from: baseURL) else {
-            selectedCaptionTrack = nil
-            return
-        }
-        selectedCaptionTrack = track
-        player.setSubtitle(url: url, title: track.name, language: track.languageCode)
     }
 
     // MARK: - Internal Loading
@@ -253,6 +189,9 @@ final class TopiPlayerManager {
         videoDetails = nil
         liveChat = nil
         chatUnavailableMessage = nil
+        relatedContinuation = nil
+        isLoadingMoreRelated = false
+        lastSkip = nil
 
         session?.recordWatch(video)
 
@@ -273,15 +212,19 @@ final class TopiPlayerManager {
         }
     }
 
-    /// Advances to a related video when the current one ends, mirroring
-    /// YouTube's autoplay. Picks the first related video that isn't the one
-    /// that just finished.
+    /// When the current video ends: the queue first, then, with autoplay
+    /// on, the first related video that isn't the one that just finished
+    /// and wasn't marked "Not interested".
     private func autoplayNextIfNeeded() {
-        guard TopiSettings.shared.autoplayNext,
-              let current = currentVideo,
-              !current.isLive,
-              streamTarget != nil else { return }
-        guard let next = relatedVideos.first(where: { $0.videoId != current.videoId }) else { return }
+        guard let current = currentVideo, streamTarget != nil else { return }
+        if !queue.isEmpty {
+            playNextInQueue()
+            return
+        }
+        guard TopiSettings.shared.autoplayNext, !current.isLive else { return }
+        guard let next = relatedVideos.first(where: {
+            $0.videoId != current.videoId && session?.isNotInterested($0.videoId) != true
+        }) else { return }
         TopiLog.player.debug("Autoplaying next: \(next.videoId, privacy: .public)")
         playNow(next, expand: isExpanded)
     }
@@ -348,6 +291,7 @@ final class TopiPlayerManager {
             if Task.isCancelled { return }
             let watch = YouTubeWatchParser.watch(in: nextJSON, videoId: videoId)
             relatedVideos = watch.related.filter { !$0.isShort }
+            relatedContinuation = watch.continuation
             likeCountText = watch.video?.likeCountText
             commentsContinuation = watch.commentsContinuation
             chapters = watch.chapters
@@ -454,9 +398,9 @@ final class TopiPlayerManager {
 
         let duration = player.durationSeconds
         if duration > 0, position >= duration - 5 {
-            progressStore.remove(for: video.videoId)
+            progressStore.markFinished(video.videoId)
         } else {
-            progressStore.save(position, for: video.videoId)
+            progressStore.save(position, duration: duration, for: video.videoId)
         }
     }
 
@@ -523,9 +467,17 @@ final class TopiPlayerManager {
             return .success
         })
 
-        // Single-video playback: no next/previous track.
-        center.nextTrackCommand.isEnabled = false
+        // Next track plays the queue; there's no previous track.
+        remoteCommandTargets.append(center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.playNextInQueue() }
+            return .success
+        })
         center.previousTrackCommand.isEnabled = false
+        updateQueueCommands()
+    }
+
+    private func updateQueueCommands() {
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = !queue.isEmpty
     }
 
     private func updateNowPlaying() {
@@ -577,5 +529,197 @@ final class TopiPlayerManager {
         items.append(URLQueryItem(name: "fmt", value: "vtt"))
         components.queryItems = items
         return components.url?.absoluteString
+    }
+}
+
+// MARK: - Queue and related videos
+
+extension TopiPlayerManager {
+    // MARK: - Queue
+
+    /// Puts `video` right after the current one, or plays it now when
+    /// nothing is playing.
+    @discardableResult
+    func playNext(_ video: YouTubeVideo) -> QueueResult {
+        enqueue(video) { queue.insert(video, at: 0) }
+    }
+
+    /// Puts `video` at the end of the queue, or plays it now when nothing
+    /// is playing.
+    @discardableResult
+    func addToQueue(_ video: YouTubeVideo) -> QueueResult {
+        enqueue(video) { queue.append(video) }
+    }
+
+    func removeFromQueue(_ videoId: String) {
+        queue.removeAll { $0.videoId == videoId }
+    }
+
+    func clearQueue() {
+        queue = []
+    }
+
+    func playNextInQueue() {
+        guard !queue.isEmpty else { return }
+        playNow(queue.removeFirst(), expand: isExpanded)
+    }
+
+    private func enqueue(_ video: YouTubeVideo, insert: () -> Void) -> QueueResult {
+        guard let current = currentVideo else {
+            playNow(video, expand: false)
+            return .playing
+        }
+        guard current.videoId != video.videoId else { return .alreadyPlaying }
+        queue.removeAll { $0.videoId == video.videoId }
+        insert()
+        return .queued
+    }
+
+    // MARK: - Related videos
+
+    /// Loads the next batch of related videos. A batch of nothing but
+    /// Shorts or repeats is skipped so the list keeps growing.
+    func loadMoreRelated() async {
+        guard !isLoadingMoreRelated, var token = relatedContinuation,
+              let videoId = currentVideo?.videoId else { return }
+        isLoadingMoreRelated = true
+        defer {
+            if currentVideo?.videoId == videoId { isLoadingMoreRelated = false }
+        }
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        for _ in 0..<3 {
+            let page: YouTubeRelatedPage
+            do {
+                page = try await client.moreRelatedVideos(continuation: token, client: .web)
+            } catch {
+                TopiLog.player.debug("More related videos failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            // The viewer moved on to another video meanwhile.
+            guard currentVideo?.videoId == videoId, relatedContinuation == token else { return }
+            var seen = Set(relatedVideos.map(\.videoId))
+            seen.insert(videoId)
+            let added = page.videos.filter { !$0.isShort && seen.insert($0.videoId).inserted }
+            relatedVideos += added
+            relatedContinuation = page.continuation == token ? nil : page.continuation
+            TopiLog.player.debug("Related videos: \(added.count) more, next page: \(self.relatedContinuation != nil)")
+            guard added.isEmpty, let next = relatedContinuation else { return }
+            token = next
+        }
+    }
+}
+
+// MARK: - Playback options
+
+extension TopiPlayerManager {
+    /// Where the current video is, in seconds; nil while its stream is still
+    /// loading (the player may still report the previous video's position).
+    var playbackPosition: TimeInterval? {
+        guard streamTarget != nil else { return nil }
+        switch player.state {
+        case .playing, .paused, .buffering:
+            return player.positionSeconds
+        case .idle, .loading, .failed:
+            return nil
+        }
+    }
+
+    /// Seeks the current video to an absolute position in seconds.
+    func seek(to seconds: Double) {
+        lastSkip = nil
+        player.seek(to: seconds)
+    }
+
+    /// Jumps forward or back from where the video is, staying inside it.
+    /// Live streams don't skip.
+    func skip(by seconds: Double) {
+        guard streamTarget != nil, currentVideo?.isLive != true else { return }
+        let base: Double
+        if let lastSkip, Date().timeIntervalSince(lastSkip.at) < 1 {
+            base = lastSkip.target
+        } else {
+            base = player.positionSeconds
+        }
+        var target = max(base + seconds, 0)
+        let duration = player.durationSeconds
+        if duration > 0 {
+            target = min(target, max(duration - 1, 0))
+        }
+        lastSkip = (target, Date())
+        player.seek(to: target)
+        updateNowPlaying()
+    }
+
+    /// Long-press: plays at 2× until released, then back to the chosen speed.
+    func setSpeedBoost(_ active: Bool) {
+        guard currentVideo?.isLive != true else { return }
+        player.setSpeed(active ? 2 : playbackSpeed)
+    }
+
+    /// Re-resolves the stream after a quality change, keeping the current
+    /// playback position instead of restarting the video.
+    func reloadStreamAtCurrentPosition() {
+        guard let video = currentVideo, streamTarget != nil else { return }
+        saveCurrentProgress()
+        let position = player.positionSeconds
+        if position.isFinite, position > 3 {
+            resumePosition = position
+        }
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await StreamCache.shared.remove(videoId: video.videoId)
+            await self.resolveAndPlay(video: video, forceRefresh: false)
+        }
+    }
+
+    func applyPlaybackSpeed() {
+        player.setSpeed(playbackSpeed)
+        updateNowPlaying()
+    }
+
+    /// Live streams always play at 1x: faster would just stall at the live edge.
+    private var playbackSpeed: Double {
+        currentVideo?.isLive == true ? 1 : TopiSettings.shared.playbackSpeed
+    }
+
+    /// "This live event will begin in 3 hours. Starts Dec 5 at 4:00 AM."
+    private static func upcomingMessage(_ error: UpcomingLiveStreamError) -> String {
+        var parts: [String] = []
+        if let reason = error.reason, !reason.isEmpty {
+            parts.append(reason)
+        }
+        if let start = error.scheduledStartTime {
+            let date = start.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            parts.append("Starts \(date).")
+        }
+        return parts.isEmpty ? "This live stream hasn’t started yet." : parts.joined(separator: " ")
+    }
+
+    /// Switches the current video to live handling once the stream or the
+    /// watch page says it's broadcasting; feed rows don't always know.
+    private func markCurrentVideoLive(_ videoId: String) {
+        guard var video = currentVideo, video.videoId == videoId, !video.isLive else { return }
+        video.isLive = true
+        currentVideo = video
+        resumePosition = nil
+        progressStore.remove(for: videoId)
+        player.setSpeed(1)
+        updateNowPlaying()
+    }
+
+    func selectCaptionTrack(_ track: YouTubeCaptionTrack?) {
+        guard let track else {
+            selectedCaptionTrack = nil
+            player.clearSubtitles()
+            return
+        }
+        guard let baseURL = track.baseURL,
+              let url = Self.webVTTURL(from: baseURL) else {
+            selectedCaptionTrack = nil
+            return
+        }
+        selectedCaptionTrack = track
+        player.setSubtitle(url: url, title: track.name, language: track.languageCode)
     }
 }

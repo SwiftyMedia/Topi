@@ -81,6 +81,8 @@ struct ChannelView: View {
                 }
             }
         }
+        // This sheet covers the app's own toasts.
+        .toastHost()
         .task { await model.load(channelId: channelId, using: session) }
     }
 

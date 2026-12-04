@@ -56,6 +56,9 @@ final class YouTubeAccountSession {
     private(set) var savedVideos: [YouTubeVideo] = []
     private(set) var channelSubscriptions: [String: ChannelSubscriptionInfo] = [:]
     private(set) var channelNotificationPreferences: [String: YouTubeNotificationPreference] = [:]
+    /// Videos marked "Not interested" this session, with the feedback that
+    /// was sent so it can be undone. Their rows show "Video removed".
+    private(set) var notInterestedVideos: [String: YouTubeFeedback] = [:]
     private var subscriptionVersion = 0
     private var inFlightSubscriptionChanges = 0
     var isShowingWebLogin = false
@@ -232,129 +235,11 @@ final class YouTubeAccountSession {
         dislikedVideoIds.removeAll()
         channelSubscriptions.removeAll()
         channelNotificationPreferences.removeAll()
+        notInterestedVideos.removeAll()
         playlistMembershipCache.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.subscribedChannelsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.notificationPrefsDefaultsKey)
         state = .signedOut
-    }
-
-    // MARK: - Likes
-
-    func isLiked(_ videoId: String) -> Bool {
-        likedVideoIds.contains(videoId)
-    }
-
-    func isDisliked(_ videoId: String) -> Bool {
-        dislikedVideoIds.contains(videoId)
-    }
-
-    func markLikedVideos(_ videos: [YouTubeVideo]) {
-        for video in videos {
-            likedVideoIds.insert(video.videoId)
-            dislikedVideoIds.remove(video.videoId)
-        }
-    }
-
-    func toggleLike(for video: YouTubeVideo) async {
-        guard isSignedIn else {
-            requestSignIn()
-            return
-        }
-        let videoId = video.videoId
-        let wasLiked = likedVideoIds.contains(videoId)
-        let wasDisliked = dislikedVideoIds.contains(videoId)
-
-        if wasLiked {
-            likedVideoIds.remove(videoId)
-        } else {
-            likedVideoIds.insert(videoId)
-            dislikedVideoIds.remove(videoId)
-        }
-
-        do {
-            if wasLiked {
-                _ = try await client.unlike(videoId: videoId, client: .web)
-            } else {
-                _ = try await client.like(videoId: videoId, client: .web)
-            }
-        } catch {
-            if wasLiked {
-                likedVideoIds.insert(videoId)
-            } else {
-                likedVideoIds.remove(videoId)
-            }
-            if wasDisliked {
-                dislikedVideoIds.insert(videoId)
-            }
-            TopiLog.library.error("Like toggle failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    func toggleDislike(for video: YouTubeVideo) async {
-        guard isSignedIn else {
-            requestSignIn()
-            return
-        }
-        let videoId = video.videoId
-        let wasDisliked = dislikedVideoIds.contains(videoId)
-        let wasLiked = likedVideoIds.contains(videoId)
-
-        if wasDisliked {
-            dislikedVideoIds.remove(videoId)
-        } else {
-            dislikedVideoIds.insert(videoId)
-            likedVideoIds.remove(videoId)
-        }
-
-        do {
-            if wasDisliked {
-                _ = try await client.unlike(videoId: videoId, client: .web)
-            } else {
-                _ = try await client.dislike(videoId: videoId, client: .web)
-            }
-        } catch {
-            if wasDisliked {
-                dislikedVideoIds.insert(videoId)
-            } else {
-                dislikedVideoIds.remove(videoId)
-            }
-            if wasLiked {
-                likedVideoIds.insert(videoId)
-            }
-            TopiLog.library.error("Dislike toggle failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
-    // MARK: - Watch History
-
-    func recordWatch(_ video: YouTubeVideo) {
-        guard TopiSettings.shared.saveWatchHistory else { return }
-        localHistory.removeAll { $0.videoId == video.videoId }
-        localHistory.insert(video, at: 0)
-        if localHistory.count > maxLocalHistoryCount {
-            localHistory = Array(localHistory.prefix(maxLocalHistoryCount))
-        }
-        persistHistory()
-    }
-
-    func clearLocalHistory() {
-        localHistory.removeAll()
-        UserDefaults.standard.removeObject(forKey: historyDefaultsKey)
-    }
-
-    // MARK: - Saved Videos (local)
-
-    func isSaved(_ videoId: String) -> Bool {
-        savedVideos.contains { $0.videoId == videoId }
-    }
-
-    func toggleSave(for video: YouTubeVideo) {
-        if let index = savedVideos.firstIndex(where: { $0.videoId == video.videoId }) {
-            savedVideos.remove(at: index)
-        } else {
-            savedVideos.insert(video, at: 0)
-        }
-        persistSavedVideos()
     }
 
     // MARK: - Subscriptions
@@ -749,4 +634,175 @@ final class YouTubeAccountSession {
 private enum AccountSessionError: Error {
     case accountNotAvailable
     case channelVideoNotFound
+}
+
+// MARK: - Not interested
+
+extension YouTubeAccountSession {
+    func isNotInterested(_ videoId: String) -> Bool {
+        notInterestedVideos[videoId] != nil
+    }
+
+    /// Tells YouTube to stop recommending the video. The row is replaced
+    /// right away and comes back if YouTube refuses.
+    func markNotInterested(_ video: YouTubeVideo) async {
+        guard let feedback = video.notInterested else { return }
+        guard isSignedIn else {
+            requestSignIn()
+            return
+        }
+        notInterestedVideos[video.videoId] = feedback
+        do {
+            guard try await client.sendFeedback(feedback, client: .web) else {
+                throw InnerTubeError.decodingFailed
+            }
+        } catch {
+            notInterestedVideos[video.videoId] = nil
+            ToastCenter.shared.show("Couldn’t remove the video", systemImage: "exclamationmark.circle")
+            TopiLog.library.error("Not interested failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Takes "Not interested" back, the "Undo" on the removed row.
+    func undoNotInterested(_ videoId: String) async {
+        guard let feedback = notInterestedVideos[videoId], feedback.undoToken != nil else { return }
+        notInterestedVideos[videoId] = nil
+        do {
+            guard try await client.sendFeedback(feedback, undo: true, client: .web) else {
+                throw InnerTubeError.decodingFailed
+            }
+        } catch {
+            notInterestedVideos[videoId] = feedback
+            ToastCenter.shared.show("Couldn’t undo", systemImage: "exclamationmark.circle")
+            TopiLog.library.error("Undo Not interested failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}
+
+// MARK: - Likes, history and saved videos
+
+extension YouTubeAccountSession {
+    // MARK: - Likes
+
+    func isLiked(_ videoId: String) -> Bool {
+        likedVideoIds.contains(videoId)
+    }
+
+    func isDisliked(_ videoId: String) -> Bool {
+        dislikedVideoIds.contains(videoId)
+    }
+
+    func markLikedVideos(_ videos: [YouTubeVideo]) {
+        for video in videos {
+            likedVideoIds.insert(video.videoId)
+            dislikedVideoIds.remove(video.videoId)
+        }
+    }
+
+    func toggleLike(for video: YouTubeVideo) async {
+        guard isSignedIn else {
+            requestSignIn()
+            return
+        }
+        let videoId = video.videoId
+        let wasLiked = likedVideoIds.contains(videoId)
+        let wasDisliked = dislikedVideoIds.contains(videoId)
+
+        if wasLiked {
+            likedVideoIds.remove(videoId)
+        } else {
+            likedVideoIds.insert(videoId)
+            dislikedVideoIds.remove(videoId)
+        }
+
+        do {
+            if wasLiked {
+                _ = try await client.unlike(videoId: videoId, client: .web)
+            } else {
+                _ = try await client.like(videoId: videoId, client: .web)
+            }
+        } catch {
+            if wasLiked {
+                likedVideoIds.insert(videoId)
+            } else {
+                likedVideoIds.remove(videoId)
+            }
+            if wasDisliked {
+                dislikedVideoIds.insert(videoId)
+            }
+            TopiLog.library.error("Like toggle failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func toggleDislike(for video: YouTubeVideo) async {
+        guard isSignedIn else {
+            requestSignIn()
+            return
+        }
+        let videoId = video.videoId
+        let wasDisliked = dislikedVideoIds.contains(videoId)
+        let wasLiked = likedVideoIds.contains(videoId)
+
+        if wasDisliked {
+            dislikedVideoIds.remove(videoId)
+        } else {
+            dislikedVideoIds.insert(videoId)
+            likedVideoIds.remove(videoId)
+        }
+
+        do {
+            if wasDisliked {
+                _ = try await client.unlike(videoId: videoId, client: .web)
+            } else {
+                _ = try await client.dislike(videoId: videoId, client: .web)
+            }
+        } catch {
+            if wasDisliked {
+                dislikedVideoIds.insert(videoId)
+            } else {
+                dislikedVideoIds.remove(videoId)
+            }
+            if wasLiked {
+                likedVideoIds.insert(videoId)
+            }
+            TopiLog.library.error("Dislike toggle failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Watch History
+
+    func recordWatch(_ video: YouTubeVideo) {
+        guard TopiSettings.shared.saveWatchHistory else { return }
+        var video = video
+        // A recommendation's feedback token means nothing in history.
+        video.notInterested = nil
+        localHistory.removeAll { $0.videoId == video.videoId }
+        localHistory.insert(video, at: 0)
+        if localHistory.count > maxLocalHistoryCount {
+            localHistory = Array(localHistory.prefix(maxLocalHistoryCount))
+        }
+        persistHistory()
+    }
+
+    func clearLocalHistory() {
+        localHistory.removeAll()
+        UserDefaults.standard.removeObject(forKey: historyDefaultsKey)
+    }
+
+    // MARK: - Saved Videos (local)
+
+    func isSaved(_ videoId: String) -> Bool {
+        savedVideos.contains { $0.videoId == videoId }
+    }
+
+    func toggleSave(for video: YouTubeVideo) {
+        if let index = savedVideos.firstIndex(where: { $0.videoId == video.videoId }) {
+            savedVideos.remove(at: index)
+        } else {
+            var video = video
+            video.notInterested = nil
+            savedVideos.insert(video, at: 0)
+        }
+        persistSavedVideos()
+    }
 }

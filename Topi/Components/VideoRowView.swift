@@ -20,11 +20,24 @@ struct VideoRowView: View {
     @State private var showChannelSheet = false
 
     var body: some View {
+        if session.isNotInterested(video.videoId) {
+            RemovedVideoRow(videoId: video.videoId)
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onSelect) {
                 thumbnail
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if !video.isLive {
+                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(alignment: .bottomTrailing) {
                         if let badge = durationBadgeText {
@@ -79,6 +92,7 @@ struct VideoRowView: View {
                         .frame(width: 32, height: 32)
                         .contentShape(Rectangle())
                 }
+                .accessibilityLabel("More actions")
             }
             .padding(.top, 12)
             .padding(.leading, TopiTheme.pagePadding)
@@ -116,6 +130,32 @@ struct VideoRowView: View {
             Label("Play", systemImage: "play.fill")
         }
 
+        Button {
+            confirmQueued(playerManager.playNext(video), message: "Video will play next")
+        } label: {
+            Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+        }
+
+        Button {
+            confirmQueued(playerManager.addToQueue(video), message: "Added to queue")
+        } label: {
+            Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward")
+        }
+
+        Divider()
+
+        Button {
+            saveToWatchLater()
+        } label: {
+            Label("Save to Watch Later", systemImage: "clock")
+        }
+
+        Button {
+            showPlaylistPicker = true
+        } label: {
+            Label("Save to Playlist", systemImage: "text.badge.plus")
+        }
+
         Divider()
 
         Button {
@@ -128,13 +168,53 @@ struct VideoRowView: View {
             )
         }
 
-        Divider()
-
-        Button {
-            showPlaylistPicker = true
-        } label: {
-            Label("Save to Playlist", systemImage: "text.badge.plus")
+        if let shareURL {
+            ShareLink(item: shareURL) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
         }
+
+        if video.notInterested != nil {
+            Divider()
+
+            Button {
+                Task { await session.markNotInterested(video) }
+            } label: {
+                Label("Not Interested", systemImage: "eye.slash")
+            }
+        }
+    }
+
+    private func confirmQueued(_ result: TopiPlayerManager.QueueResult, message: String) {
+        switch result {
+        case .queued:
+            ToastCenter.shared.show(message, systemImage: "text.line.first.and.arrowtriangle.forward")
+        case .alreadyPlaying:
+            ToastCenter.shared.show("This video is already playing")
+        case .playing:
+            break
+        }
+    }
+
+    private func saveToWatchLater() {
+        guard session.isSignedIn else {
+            session.requestSignIn()
+            return
+        }
+        Task {
+            do {
+                try await session.addVideoToPlaylist(video, playlistId: YouTubeFeeds.watchLaterPlaylistId)
+                ToastCenter.shared.show("Saved to Watch later", systemImage: "clock")
+            } catch is CancellationError {
+                return
+            } catch {
+                ToastCenter.shared.show("Couldn’t save to Watch later", systemImage: "exclamationmark.circle")
+            }
+        }
+    }
+
+    private var shareURL: URL? {
+        URL(string: "https://www.youtube.com/watch?v=\(video.videoId)")
     }
 
     private var thumbnailURL: URL? {
@@ -182,5 +262,59 @@ struct VideoRowView: View {
                     .font(.caption)
                     .foregroundStyle(TopiTheme.textSecondary)
             }
+    }
+}
+
+/// Stands in for a video marked "Not interested", like YouTube's
+/// "Video removed" notice.
+private struct RemovedVideoRow: View {
+    let videoId: String
+
+    @Environment(YouTubeAccountSession.self) private var session
+
+    var body: some View {
+        HStack {
+            Label("Video removed", systemImage: "eye.slash")
+                .foregroundStyle(TopiTheme.textSecondary)
+            Spacer()
+            if session.notInterestedVideos[videoId]?.undoToken != nil {
+                Button("Undo") {
+                    Task { await session.undoNotInterested(videoId) }
+                }
+                .fontWeight(.semibold)
+                .foregroundStyle(TopiTheme.link)
+                .buttonStyle(.plain)
+            }
+        }
+        .font(.subheadline)
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .padding(.vertical, 16)
+        .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .padding(.vertical, 8)
+    }
+}
+
+/// YouTube's red bar under a thumbnail showing how much was watched.
+struct WatchProgressBar: View {
+    let videoId: String
+    let durationSeconds: Int?
+
+    @State private var store = PlaybackProgressStore.shared
+
+    var body: some View {
+        if let fraction = store.watchedFraction(for: videoId, durationSeconds: durationSeconds),
+           fraction > 0.01 {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.white.opacity(0.35))
+                    Rectangle()
+                        .fill(TopiTheme.liveRed)
+                        .frame(width: geo.size.width * fraction)
+                }
+            }
+            .frame(height: 3)
+            .accessibilityLabel("Watched \(Int((fraction * 100).rounded())) percent")
+        }
     }
 }

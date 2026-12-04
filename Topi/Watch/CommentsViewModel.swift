@@ -405,10 +405,12 @@ final class CommentsViewModel {
         } catch is CancellationError {
             return
         } catch CommentsError.disabled {
-            guard loadedVideoId == videoId else { return }
+            // A newer load (say, once the watch page's token arrives) took
+            // over; this one's outcome must not replace its spinner.
+            guard !Task.isCancelled, loadedVideoId == videoId else { return }
             status = .disabled
         } catch {
-            guard loadedVideoId == videoId else { return }
+            guard !Task.isCancelled, loadedVideoId == videoId else { return }
             status = .error(error.localizedDescription)
         }
     }
