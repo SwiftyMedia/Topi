@@ -1,0 +1,25 @@
+{
+  "name": "Topi",
+  "subtitle": "YouTube client for iOS",
+  "description": "A free, open source YouTube client for iOS with ad-free mpv playback, picture in picture, and account sync.",
+  "iconURL": "https://raw.githubusercontent.com/SwiftyMedia/Topi/main/Topi/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/SwiftyMedia/Topi",
+  "tintColor": "#FF0000",
+  "featuredApps": [
+    "com.686udjie.Topi"
+  ],
+  "apps": [
+    {
+      "name": "Topi",
+      "bundleIdentifier": "com.686udjie.Topi",
+      "developerName": "SwiftyMedia",
+      "subtitle": "YouTube client for iOS",
+      "localizedDescription": "A free and open source YouTube client for iOS.\n\n• Ad-free playback with mpv, background audio and an audio-only mode\n• Picture in picture and AirPlay\n• Sign in to see your feed, subscriptions, playlists and history\n• Channel pages, search, Shorts and comments\n• Live streams with live chat\n• Transcripts you can tap to seek\n• Queue, sleep timer and playback speed\n\nRequires iOS 26.5 or later.",
+      "iconURL": "https://raw.githubusercontent.com/SwiftyMedia/Topi/main/Topi/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#FF0000",
+      "category": "entertainment",
+      "screenshotURLs": [],
+      "versions": []
+    }
+  ]
+}
