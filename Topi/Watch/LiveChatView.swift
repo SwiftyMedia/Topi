@@ -30,7 +30,7 @@ struct LiveBadge: View {
 
 // MARK: - Watch page card
 
-/// The live chat teaser on the watch page: newest messages, tap to open.
+/// The chat teaser on the watch page: newest messages, tap to open.
 struct LiveChatPreview: View {
     let model: LiveChatModel
     let onOpen: () -> Void
@@ -39,9 +39,9 @@ struct LiveChatPreview: View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text("Live chat")
+                    Text(model.title)
                         .font(.headline)
-                    if let view = model.selectedViewTitle, view != "Live chat" {
+                    if let view = model.selectedViewShortTitle, view != "Live chat" {
                         Text(view)
                             .font(.subheadline)
                             .foregroundStyle(TopiTheme.textSecondary)
@@ -82,7 +82,7 @@ struct LiveChatPreview: View {
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens live chat")
+        .accessibilityHint("Opens \(model.title.lowercased())")
     }
 }
 
@@ -106,38 +106,119 @@ private struct LiveChatCompactRow: View {
 
 // MARK: - Full chat
 
+/// The chat in a sheet over the watch page.
 struct LiveChatSheet: View {
     let model: LiveChatModel
 
     @Environment(\.dismiss) private var dismiss
     @Environment(YouTubeAccountSession.self) private var session
+
+    var body: some View {
+        NavigationStack {
+            LiveChatContent(model: model) {
+                dismiss()
+                session.requestSignIn()
+            }
+            .navigationTitle(model.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !model.viewOptions.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        LiveChatViewMenu(model: model)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// The chat beside the video in fullscreen, always dark.
+struct LiveChatSidePanel: View {
+    let model: LiveChatModel
+    let onClose: () -> Void
+    let onSignIn: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if model.viewOptions.isEmpty {
+                    Text(model.title)
+                        .font(.subheadline.weight(.semibold))
+                } else {
+                    LiveChatViewMenu(model: model)
+                }
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Hide chat")
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .padding(.vertical, 6)
+
+            Divider()
+
+            LiveChatContent(model: model, onSignIn: onSignIn)
+        }
+        .foregroundStyle(.primary)
+        .background(TopiTheme.background)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// "Top chat" / "Live chat" (or their replay versions) picker.
+struct LiveChatViewMenu: View {
+    let model: LiveChatModel
+
+    var body: some View {
+        Menu {
+            ForEach(model.viewOptions, id: \.continuation) { option in
+                Button {
+                    model.switchView(to: option)
+                } label: {
+                    if option.isSelected {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Text(option.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(model.selectedViewTitle ?? "Chat")
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+            }
+            .font(.subheadline.weight(.medium))
+        }
+        .accessibilityLabel("Chat view: \(model.selectedViewTitle ?? "Chat")")
+    }
+}
+
+/// Message list with auto-follow, plus the input bar for live chat.
+struct LiveChatContent: View {
+    let model: LiveChatModel
+    let onSignIn: () -> Void
+
     @State private var draft = ""
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
-    @FocusState private var isInputFocused: Bool
 
     /// YouTube's per-message limit.
     private static let maxLength = 200
 
     var body: some View {
-        NavigationStack {
-            content
-                .navigationTitle("Live chat")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if !model.viewOptions.isEmpty {
-                        ToolbarItem(placement: .topBarLeading) {
-                            viewMenu
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    inputBar
-                }
-        }
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                inputBar
+            }
     }
 
     @ViewBuilder
@@ -147,10 +228,14 @@ struct LiveChatSheet: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message) where model.messages.isEmpty:
-            ContentUnavailableView("Live chat unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right",
+            ContentUnavailableView("\(model.title) unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right",
                                    description: Text(message))
         case .ended where model.messages.isEmpty:
             ContentUnavailableView("Chat has ended", systemImage: "bubble.left.and.bubble.right")
+        case .live where model.messages.isEmpty && model.isReplay:
+            // Replays show messages as playback reaches them.
+            ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right",
+                                   description: Text("Messages appear as the video plays."))
         default:
             messageList
         }
@@ -201,30 +286,6 @@ struct LiveChatSheet: View {
         }
     }
 
-    private var viewMenu: some View {
-        Menu {
-            ForEach(model.viewOptions, id: \.continuation) { option in
-                Button {
-                    model.switchView(to: option)
-                } label: {
-                    if option.isSelected {
-                        Label(option.title, systemImage: "checkmark")
-                    } else {
-                        Text(option.title)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(model.selectedViewTitle ?? "Chat")
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-            }
-            .font(.subheadline.weight(.medium))
-        }
-        .accessibilityLabel("Chat view: \(model.selectedViewTitle ?? "Chat")")
-    }
-
     @ViewBuilder
     private var inputBar: some View {
         if let input = model.input {
@@ -236,7 +297,6 @@ struct LiveChatSheet: View {
                 }
                 HStack(spacing: 8) {
                     TextField(input.placeholder ?? "Chat…", text: $draft)
-                        .focused($isInputFocused)
                         .submitLabel(.send)
                         .onSubmit(send)
                         .padding(.horizontal, 14)
@@ -275,11 +335,8 @@ struct LiveChatSheet: View {
                     .font(.footnote)
                     .foregroundStyle(TopiTheme.textSecondary)
                 Spacer()
-                Button("Sign In") {
-                    dismiss()
-                    session.requestSignIn()
-                }
-                .font(.footnote.weight(.semibold))
+                Button("Sign In", action: onSignIn)
+                    .font(.footnote.weight(.semibold))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

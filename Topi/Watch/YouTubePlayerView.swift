@@ -21,6 +21,7 @@ struct PersistentYouTubePlayerView: View {
     @State private var showPlaylistPicker = false
     @State private var liveChat = LiveChatModel()
     @State private var showLiveChat = false
+    @State private var showFullscreenChat = false
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -36,6 +37,16 @@ struct PersistentYouTubePlayerView: View {
                     playerManager.retryCurrent()
                 }
             }
+            .task(id: playerManager.liveChat) {
+                // Runs while the expanded player is up, portrait or fullscreen.
+                guard let source = playerManager.liveChat else {
+                    liveChat.reset()
+                    return
+                }
+                await liveChat.run(source: source, client: session.client) {
+                    playerManager.playbackPosition
+                }
+            }
             .onDisappear {
                 if playerManager.isFullscreen {
                     playerManager.isFullscreen = false
@@ -46,11 +57,30 @@ struct PersistentYouTubePlayerView: View {
     }
 
     private func fullscreenPlayer(video: YouTubeVideo) -> some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            videoSurface(video: video)
-                .ignoresSafeArea()
+        HStack(spacing: 0) {
+            ZStack {
+                Color.black
+                videoSurface(video: video)
+            }
+            .ignoresSafeArea()
+
+            if showFullscreenChat, playerManager.liveChat != nil {
+                LiveChatSidePanel(model: liveChat) {
+                    withAnimation(.easeInOut(duration: 0.25)) { showFullscreenChat = false }
+                } onSignIn: {
+                    exitFullscreen()
+                    session.requestSignIn()
+                }
+                .frame(width: 320)
+                .transition(.move(edge: .trailing))
+            }
         }
+        .background(Color.black.ignoresSafeArea())
+    }
+
+    private func exitFullscreen() {
+        playerManager.isFullscreen = false
+        TopiOrientation.setPortrait()
     }
 
     private func portraitPlayer(video: YouTubeVideo) -> some View {
@@ -84,15 +114,22 @@ struct PersistentYouTubePlayerView: View {
                     }
                 }
 
-                if video.isLive, playerManager.liveChatContinuation != nil {
+                if playerManager.liveChat != nil {
                     Section {
                         LiveChatPreview(model: liveChat) { showLiveChat = true }
                             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
                     }
-                } else {
+                }
+
+                // While live, chat takes the place of comments; replays get both.
+                if !video.isLive || playerManager.liveChat == nil {
                     Section {
-                        CommentsView(video: video, commentsContinuation: playerManager.commentsContinuation)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                        CommentsView(
+                            video: video,
+                            commentsContinuation: playerManager.commentsContinuation,
+                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
                     }
                 }
 
@@ -113,14 +150,6 @@ struct PersistentYouTubePlayerView: View {
             .scrollContentBackground(.hidden)
         }
         .background(TopiTheme.background.ignoresSafeArea())
-        .task(id: playerManager.liveChatContinuation) {
-            // Polls only while the watch page is on screen.
-            guard let token = playerManager.liveChatContinuation else {
-                liveChat.reset()
-                return
-            }
-            await liveChat.run(continuation: token, client: session.client)
-        }
         .sheet(isPresented: $showLiveChat) {
             LiveChatSheet(model: liveChat)
                 .presentationDetents([.medium, .large])
@@ -251,8 +280,7 @@ struct PersistentYouTubePlayerView: View {
 
             Button {
                 if playerManager.isFullscreen {
-                    playerManager.isFullscreen = false
-                    TopiOrientation.setPortrait()
+                    exitFullscreen()
                 } else {
                     playerManager.dismissPlayer()
                 }
@@ -293,6 +321,18 @@ struct PersistentYouTubePlayerView: View {
 
             if playerManager.currentVideo?.isLive != true {
                 speedMenu
+            }
+
+            if playerManager.isFullscreen, playerManager.liveChat != nil {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.25)) { showFullscreenChat.toggle() }
+                } label: {
+                    Image(systemName: showFullscreenChat
+                          ? "bubble.left.and.bubble.right.fill"
+                          : "bubble.left.and.bubble.right")
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel(showFullscreenChat ? "Hide chat" : "Show chat")
             }
 
             Button {

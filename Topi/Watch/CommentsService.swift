@@ -49,7 +49,10 @@ final class CommentsService {
             let token = try await initialCommentsToken(videoId: videoId)
             page = try await fetchPage(continuation: token)
         }
-        if page.items.isEmpty, page.nextPageToken == nil {
+        // A section with no comments yet still sends its header ("0 Comments")
+        // and comment box; only a page with neither means comments are off.
+        if page.items.isEmpty, page.nextPageToken == nil,
+           page.totalCountText == nil, page.createCommentParams == nil {
             throw CommentsError.disabled
         }
         return page

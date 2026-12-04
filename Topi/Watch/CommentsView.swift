@@ -14,6 +14,8 @@ import UIKit
 struct CommentsView: View {
     let video: YouTubeVideo
     let commentsContinuation: String?
+    /// Shown instead of "Comments are turned off." when there are none.
+    var disabledMessage: String?
 
     @Environment(YouTubeAccountSession.self) private var session
     @State private var model = CommentsViewModel()
@@ -35,13 +37,32 @@ struct CommentsView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
             case .disabled:
-                EmptyView()
+                Label(disabledMessage ?? "Comments are turned off.", systemImage: "text.bubble")
+                    .font(.footnote)
+                    .foregroundStyle(TopiTheme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             case .error(let message):
                 Text(message)
                     .foregroundStyle(.secondary)
                     .font(.caption)
             case .ready, .loadingMore:
-                if let first = model.items.first {
+                if model.items.isEmpty {
+                    // Opens the sheet, where the viewer can post the first one.
+                    Button {
+                        showAllComments = true
+                    } label: {
+                        HStack {
+                            Text("No comments yet.")
+                                .foregroundStyle(TopiTheme.textSecondary)
+                            Spacer()
+                            Text("Add a comment")
+                                .foregroundStyle(TopiTheme.link)
+                        }
+                        .font(.footnote)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if let first = model.items.first {
                     CommentRowView(
                         comment: first,
                         replies: model.replies[first.id] ?? [],

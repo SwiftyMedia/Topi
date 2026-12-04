@@ -10,8 +10,9 @@ import Observation
 import OSLog
 import SwiftyTube
 
-/// Polls a live stream's chat while `run` is active and keeps the visible
-/// message list, the Top chat / Live chat switch and the send state.
+/// Runs a video's chat while `run` is active: polls a live stream's chat,
+/// or plays back a finished stream's chat replay in step with the video.
+/// Keeps the visible messages, the view switch and the send state.
 @MainActor
 @Observable
 final class LiveChatModel {
@@ -30,6 +31,8 @@ final class LiveChatModel {
     private(set) var restrictionMessage: String?
     private(set) var requiresSignIn = false
     private(set) var isSending = false
+    /// Chat replay of a finished stream rather than live chat.
+    private(set) var isReplay = false
     var sendError: String?
 
     /// YouTube's own chat keeps the same number on screen.
@@ -42,64 +45,37 @@ final class LiveChatModel {
     /// Set by `switchView`; the loop picks it up at its next wake.
     private var requestedContinuation: String?
 
+    var title: String {
+        isReplay ? "Chat replay" : "Live chat"
+    }
+
     var selectedViewTitle: String? {
         viewOptions.first(where: \.isSelected)?.title
     }
 
-    /// Polls until cancelled or the chat ends. Run it from `.task(id:)` so
-    /// leaving the watch page stops polling.
-    func run(continuation start: String, client: InnerTubeClient) async {
+    /// "Top chat replay" → "Top chat": the panel title already says replay.
+    var selectedViewShortTitle: String? {
+        selectedViewTitle.map { title in
+            title.hasSuffix(" replay") ? String(title.dropLast(" replay".count)) : title
+        }
+    }
+
+    /// Runs until cancelled. Run it from `.task(id:)` so leaving the watch
+    /// page stops it. `position` is the playback position in seconds, or nil
+    /// while no stream is playing; replays follow it.
+    func run(
+        source: LiveChatSource,
+        client: InnerTubeClient,
+        position: () -> TimeInterval?
+    ) async {
         reset()
         self.client = client
-        continuation = start
+        isReplay = source.isReplay
         status = .loading
-        var failures = 0
-        var isFirstPage = true
-
-        while !Task.isCancelled {
-            if let requested = requestedContinuation {
-                requestedContinuation = nil
-                continuation = requested
-                messages = []
-                isFirstPage = true
-                status = .loading
-            }
-            guard let token = continuation else {
-                status = .ended
-                return
-            }
-
-            let page: LiveChatPage
-            do {
-                page = try await client.liveChat(continuation: token)
-                failures = 0
-            } catch {
-                if Task.isCancelled || (error as? URLError)?.code == .cancelled { return }
-                failures += 1
-                TopiLog.player.error("Live chat poll failed: \(error.localizedDescription, privacy: .public)")
-                if failures >= 4 {
-                    status = .failed("Chat couldn’t be loaded.")
-                    return
-                }
-                await sleep(seconds: 2 * Double(failures))
-                continue
-            }
-            if Task.isCancelled { return }
-
-            applyChrome(page)
-            continuation = page.continuation
-            status = page.continuation == nil ? .ended : .live
-
-            let interval = min(max(page.pollInterval ?? 5, Self.pollRange.lowerBound), Self.pollRange.upperBound)
-            let added = applyEdits(page.actions)
-            if isFirstPage {
-                // History: show it all at once.
-                append(added)
-                isFirstPage = false
-                await sleep(seconds: interval)
-            } else {
-                await drip(added, over: interval)
-            }
+        if source.isReplay {
+            await runReplay(start: source.continuation, client: client, position: position)
+        } else {
+            await runLive(start: source.continuation, client: client)
         }
     }
 
@@ -138,9 +114,165 @@ final class LiveChatModel {
         input = nil
         restrictionMessage = nil
         requiresSignIn = false
+        isReplay = false
         sendError = nil
         continuation = nil
         requestedContinuation = nil
+    }
+
+    // MARK: - Live chat
+
+    private func runLive(start: String, client: InnerTubeClient) async {
+        continuation = start
+        var failures = 0
+        var isFirstPage = true
+
+        while !Task.isCancelled {
+            if let requested = requestedContinuation {
+                requestedContinuation = nil
+                continuation = requested
+                messages = []
+                isFirstPage = true
+                status = .loading
+            }
+            guard let token = continuation else {
+                status = .ended
+                return
+            }
+
+            let page: LiveChatPage
+            do {
+                page = try await client.liveChat(continuation: token)
+                failures = 0
+            } catch {
+                if Self.isCancellation(error) { return }
+                failures += 1
+                TopiLog.player.error("Live chat poll failed: \(error.localizedDescription, privacy: .public)")
+                if failures >= 4 {
+                    status = .failed("Chat couldn’t be loaded.")
+                    return
+                }
+                await sleep(seconds: 2 * Double(failures))
+                continue
+            }
+            if Task.isCancelled { return }
+
+            applyChrome(page)
+            continuation = page.continuation
+            status = page.continuation == nil ? .ended : .live
+
+            let interval = min(max(page.pollInterval ?? 5, Self.pollRange.lowerBound), Self.pollRange.upperBound)
+            let added = applyEdits(page.actions)
+            if isFirstPage {
+                // History: show it all at once.
+                append(added)
+                isFirstPage = false
+                await sleep(seconds: interval)
+            } else {
+                await drip(added, over: interval)
+            }
+        }
+    }
+
+    // MARK: - Chat replay
+
+    /// Each replay batch covers a stretch of the video. Messages wait in
+    /// `pending` until playback reaches them; when it runs dry the next batch
+    /// is fetched. A jump in position the playback rate can't explain is a
+    /// seek, which reloads the chat around the new position.
+    private func runReplay(start: String, client: InnerTubeClient, position: () -> TimeInterval?) async {
+        // Wait for playback so the first batch matches the resume point.
+        var now: TimeInterval
+        while true {
+            if Task.isCancelled { return }
+            if let current = position() {
+                now = current
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+
+        var reloadToken = start
+        var request: String? = start
+        var nextToken: String?
+        var seekToken: String?
+        var pending: [LiveChatReplayItem] = []
+        var lastPosition = now
+        var lastTick = Date()
+        var lastFetch = Date.distantPast
+        var failures = 0
+
+        while !Task.isCancelled {
+            if let requested = requestedContinuation {
+                // New view: its own next and seek tokens come with its first batch.
+                requestedContinuation = nil
+                reloadToken = requested
+                request = requested
+                nextToken = nil
+                seekToken = nil
+                messages = []
+                pending = []
+                status = .loading
+            }
+
+            now = position() ?? lastPosition
+            let elapsed = Date().timeIntervalSince(lastTick)
+            lastTick = Date()
+            if now < lastPosition - 1.5 || now - lastPosition > elapsed * 3 + 2 {
+                request = seekToken ?? reloadToken
+                nextToken = nil
+                messages = []
+                pending = []
+            }
+            lastPosition = now
+
+            if request == nil, pending.isEmpty, let nextToken,
+               Date().timeIntervalSince(lastFetch) > 1 {
+                request = nextToken
+            }
+
+            if let token = request {
+                lastFetch = Date()
+                let page: LiveChatReplayPage
+                do {
+                    page = try await client.liveChatReplay(continuation: token, playerOffset: now)
+                    failures = 0
+                } catch {
+                    if Self.isCancellation(error) { return }
+                    failures += 1
+                    TopiLog.player.error("Chat replay fetch failed: \(error.localizedDescription, privacy: .public)")
+                    if failures >= 4 {
+                        status = .failed("Chat replay couldn’t be loaded.")
+                        return
+                    }
+                    await sleep(seconds: 2 * Double(failures))
+                    continue
+                }
+                if Task.isCancelled { return }
+                request = nil
+                // The viewer switched views while this batch was loading.
+                if requestedContinuation != nil { continue }
+
+                if !page.viewOptions.isEmpty {
+                    viewOptions = page.viewOptions
+                }
+                nextToken = page.continuation
+                seekToken = page.seekContinuation ?? seekToken
+                pending = (pending + page.items).sorted { $0.offset < $1.offset }
+                status = .live
+            }
+
+            // Show everything playback has reached; a batch's earlier
+            // messages arrive together as history.
+            let reached = position() ?? now
+            let dueCount = pending.prefix { $0.offset <= reached }.count
+            if dueCount > 0 {
+                append(applyEdits(pending.prefix(dueCount).map(\.action)))
+                pending.removeFirst(dueCount)
+            }
+
+            await sleep(seconds: 0.25)
+        }
     }
 
     // MARK: - Applying pages
@@ -209,6 +341,10 @@ final class LiveChatModel {
         for message in batch {
             if let index = messages.firstIndex(where: { $0.id == message.id }) {
                 messages[index] = message
+            } else if message.kind == .system,
+                      messages.contains(where: { $0.kind == .system && $0.plainText == message.plainText }) {
+                // Replay batches repeat the welcome notice under new ids.
+                continue
             } else {
                 messages.append(message)
             }
@@ -224,5 +360,9 @@ final class LiveChatModel {
         while Date() < deadline, !Task.isCancelled, requestedContinuation == nil {
             try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 }

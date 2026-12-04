@@ -28,8 +28,11 @@ final class TopiPlayerManager {
     private(set) var chapters: [YouTubeChapter] = []
     /// Description, upload date and subscriber count from the watch page.
     private(set) var videoDetails: YouTubeVideoDetails?
-    /// First live chat token while the current video is broadcasting.
-    private(set) var liveChatContinuation: String?
+    /// Live chat while the current video is broadcasting, chat replay once
+    /// its stream has ended; nil when it has no chat.
+    private(set) var liveChat: LiveChatSource?
+    /// YouTube's reason a live stream has no chat.
+    private(set) var chatUnavailableMessage: String?
 
     var isExpanded = false
     var isFullscreen = false
@@ -132,7 +135,8 @@ final class TopiPlayerManager {
         selectedCaptionTrack = nil
         chapters = []
         videoDetails = nil
-        liveChatContinuation = nil
+        liveChat = nil
+        chatUnavailableMessage = nil
         resumePosition = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkURL = nil
@@ -142,6 +146,18 @@ final class TopiPlayerManager {
     }
 
     // MARK: - Playback options
+
+    /// Where the current video is, in seconds; nil while its stream is still
+    /// loading (the player may still report the previous video's position).
+    var playbackPosition: TimeInterval? {
+        guard streamTarget != nil else { return nil }
+        switch player.state {
+        case .playing, .paused, .buffering:
+            return player.positionSeconds
+        case .idle, .loading, .failed:
+            return nil
+        }
+    }
 
     /// Seeks the current video to an absolute position in seconds.
     func seek(to seconds: Double) {
@@ -235,7 +251,8 @@ final class TopiPlayerManager {
         selectedCaptionTrack = nil
         chapters = []
         videoDetails = nil
-        liveChatContinuation = nil
+        liveChat = nil
+        chatUnavailableMessage = nil
 
         session?.recordWatch(video)
 
@@ -335,7 +352,8 @@ final class TopiPlayerManager {
             commentsContinuation = watch.commentsContinuation
             chapters = watch.chapters
             videoDetails = watch.details
-            liveChatContinuation = watch.liveChatContinuation
+            liveChat = watch.liveChat
+            chatUnavailableMessage = watch.chatUnavailableMessage
             if watch.video?.isLive == true {
                 markCurrentVideoLive(videoId)
             }
