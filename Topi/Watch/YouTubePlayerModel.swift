@@ -43,6 +43,7 @@ enum YouTubeStreamTarget {
         using client: InnerTubeClient,
         quality: VideoQuality,
         chain: [FallbackClient]? = nil,
+        audioOnly: Bool = false,
         resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
     ) async throws -> ResolvedStreamTarget {
         var request = StreamResolveRequest(
@@ -59,6 +60,18 @@ enum YouTubeStreamTarget {
             try? await PoTokenGenerator.shared.generate(videoId: id, sessionId: nil)
         }
         providers.resolvedFormatHandler = resolvedFormatHandler
+
+        // Audio alone: the best audio format, validated. A video that has
+        // none (a live stream not flagged as one) falls back to video.
+        if audioOnly {
+            var audioRequest = request
+            audioRequest.options.preferVideo = false
+            if let result = try? await StreamFallback.resolveFirstValid(
+                audioRequest, using: client, providers: providers
+            ), !result.streamUrl.isEmpty {
+                return ResolvedStreamTarget(target: result.streamUrl, isLive: false, hlsBitrate: nil)
+            }
+        }
 
         let resolved = try await StreamFallback.resolveVideoStream(
             request,

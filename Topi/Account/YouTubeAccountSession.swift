@@ -563,15 +563,6 @@ final class YouTubeAccountSession {
         return PlaylistEditAction.extractPlaylistId(from: json)
     }
 
-    func registerRemotePlayback(trackingUrl: String) async {
-        guard isSignedIn, TopiSettings.shared.saveWatchHistory else { return }
-        do {
-            try await client.registerPlayback(trackingUrl: trackingUrl, client: .web)
-        } catch {
-            TopiLog.player.debug("Remote playback tracking failed: \(error.localizedDescription, privacy: .public)")
-        }
-    }
-
     // MARK: - Helpers
 
     private func verifyAccount() async throws {

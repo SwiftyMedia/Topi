@@ -207,6 +207,16 @@ struct PersistentYouTubePlayerView: View {
             MpvPlayerView(controller: playerManager.player)
                 .opacity(playerManager.streamTarget != nil ? 1 : 0)
 
+            // AVPlayer's picture, during picture in picture and AirPlay.
+            HandoffVideoView(handoff: playerManager.handoff)
+            HandoffPlaceholder(handoff: playerManager.handoff)
+                .allowsHitTesting(false)
+
+            if playerManager.isAudioOnly, playerManager.streamTarget != nil {
+                AudioOnlyArtwork(video: video)
+                    .allowsHitTesting(false)
+            }
+
             PlayerGestureSurface(
                 showControls: $showControls,
                 dragOffset: $dragOffset,
@@ -303,6 +313,17 @@ struct PersistentYouTubePlayerView: View {
 
             Spacer()
 
+            AirPlayRoutePicker()
+                .frame(width: 34, height: 34)
+                .glassEffect(.regular, in: .circle)
+                .accessibilityLabel("AirPlay")
+
+            if playerManager.handoff.supportsPictureInPicture {
+                pictureInPictureButton
+            }
+
+            PlayerOptionsMenu()
+
             Button {
                 if playerManager.isFullscreen {
                     exitFullscreen()
@@ -318,6 +339,27 @@ struct PersistentYouTubePlayerView: View {
         }
         .foregroundStyle(.white)
         .padding(12)
+    }
+
+    private var pictureInPictureButton: some View {
+        let handoff = playerManager.handoff
+        return Button {
+            playerManager.togglePictureInPicture()
+        } label: {
+            Group {
+                if handoff.preparing == .pictureInPicture {
+                    ProgressView()
+                        .tint(.white)
+                } else {
+                    Image(systemName: handoff.isPictureInPictureActive ? "pip.exit" : "pip.enter")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(width: 34, height: 34)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .disabled(!handoff.isPictureInPictureActive && !playerManager.canStartPictureInPicture)
+        .accessibilityLabel(handoff.isPictureInPictureActive ? "Stop picture in picture" : "Picture in picture")
     }
 
     private var transportBar: some View {

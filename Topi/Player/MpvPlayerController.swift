@@ -23,6 +23,20 @@ enum MpvPlaybackState: Equatable {
     case failed(String)
 }
 
+/// Plays the video in mpv's place for a while: AVPlayer, for picture in
+/// picture and AirPlay, which mpv's OpenGL output can't do. It never
+/// reports `.failed`; it hands back instead.
+@MainActor
+protocol PlaybackStandIn: AnyObject {
+    var state: MpvPlaybackState { get }
+    var positionSeconds: Double { get }
+    var durationSeconds: Double { get }
+    func pause()
+    func resume()
+    func seek(to seconds: Double)
+    func setSpeed(_ speed: Double)
+}
+
 @MainActor
 @Observable
 final class MpvPlayerController {
@@ -43,6 +57,10 @@ final class MpvPlayerController {
     /// Called when playback reaches the end of the file (reason `eof`).
     /// `stop()` and track switches report other reasons and don't fire this.
     var onPlaybackEnded: (() -> Void)?
+
+    /// Has the video instead of mpv while set: the controls go to it, the
+    /// state and position come from it, and mpv waits paused.
+    private(set) var standIn: (any PlaybackStandIn)?
 
     private var hasLoadedFile = false
     private var pendingStartPosition: Double?
@@ -206,11 +224,11 @@ final class MpvPlayerController {
         pendingHLSBitrate = hlsBitrate
         hasLoadedFile = false
         guard let handle else {
-            state = .loading
+            state = standIn?.state ?? .loading
             return
         }
 
-        state = .loading
+        state = standIn?.state ?? .loading
         // mpv picks the highest variant at or under this rate. +1 so the
         // exact variant still qualifies if the comparison is strict.
         setProperty("hls-bitrate", value: hlsBitrate.map { String($0 + 1) } ?? "max")
@@ -231,15 +249,74 @@ final class MpvPlayerController {
     }
 
     func pause() {
+        if let standIn {
+            standIn.pause()
+            state = .paused
+            return
+        }
         wantsPaused = true
         setProperty("pause", value: "yes")
         state = .paused
     }
 
     func resume() {
+        if let standIn {
+            standIn.resume()
+            state = .playing
+            return
+        }
         wantsPaused = false
         setProperty("pause", value: "no")
         state = .playing
+    }
+
+    // MARK: - Stand-in
+
+    /// `standIn` takes over the video: mpv pauses where it is, and the
+    /// controls go to the stand-in until `takeBack`.
+    func handOff(to standIn: any PlaybackStandIn) {
+        setProperty("pause", value: "yes")
+        self.standIn = standIn
+        syncWithStandIn()
+    }
+
+    /// mpv carries on, from `position` when given (in seconds), playing or
+    /// paused.
+    func takeBack(seekTo position: Double?, playing: Bool) {
+        guard standIn != nil else { return }
+        standIn = nil
+        if let position, position > 0 {
+            if hasLoadedFile {
+                seek(to: position)
+            } else {
+                pendingStartPosition = position
+            }
+        }
+        if playing {
+            resume()
+        } else {
+            pause()
+        }
+        // mpv reports the new spot once the seek lands.
+        if let position {
+            positionSeconds = position
+        }
+    }
+
+    /// Drops the stand-in without touching playback (the player is closing).
+    func releaseStandIn() {
+        guard standIn != nil else { return }
+        standIn = nil
+        setProperty("pause", value: wantsPaused ? "yes" : "no")
+    }
+
+    private func syncWithStandIn() {
+        guard let standIn else { return }
+        state = standIn.state
+        positionSeconds = standIn.positionSeconds
+        if standIn.durationSeconds > 0 {
+            durationSeconds = standIn.durationSeconds
+        }
     }
 
     /// Loop the current file (Shorts). `loop-file=inf` repeats until stopped.
@@ -251,6 +328,7 @@ final class MpvPlayerController {
     func setSpeed(_ speed: Double) {
         let clamped = min(max(speed, 0.25), 3)
         setProperty("speed", value: String(format: "%.2f", clamped))
+        standIn?.setSpeed(clamped)
     }
 
     /// Loads an external subtitle (WebVTT/timedtext) and selects it.
@@ -285,6 +363,10 @@ final class MpvPlayerController {
 
     /// Absolute seek in seconds.
     func seek(to seconds: Double) {
+        if let standIn {
+            standIn.seek(to: seconds)
+            return
+        }
         guard let handle else { return }
         let amount = String(format: "%.3f", max(0, seconds))
         let result = "seek".withCString { seek in
@@ -316,7 +398,7 @@ final class MpvPlayerController {
         pendingStartPosition = nil
         pendingSubtitle = nil
         hasLoadedFile = false
-        state = .idle
+        state = standIn?.state ?? .idle
     }
 
     private func setOption(_ name: String, value: String) {
@@ -425,9 +507,14 @@ final class MpvPlayerController {
                 break
             }
         }
+        syncWithStandIn()
     }
 
     private func updatePlaybackPosition() {
+        if standIn != nil {
+            syncWithStandIn()
+            return
+        }
         guard let handle else { return }
         if let raw = propertyString("time-pos", handle: handle).flatMap(Double.init) {
             positionSeconds = raw

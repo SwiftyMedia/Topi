@@ -96,6 +96,8 @@ private struct MiniPlayerCard: View {
 
                     if playerManager.streamTarget != nil {
                         MiniMpvPlayerView(controller: playerManager.player)
+                        HandoffVideoView(handoff: playerManager.handoff)
+                        HandoffPlaceholder(handoff: playerManager.handoff)
                     } else {
                         YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
