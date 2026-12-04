@@ -43,19 +43,6 @@ struct ContentView: View {
         }
         .tint(.primary)
         .tabBarMinimizeBehavior(.never)
-        .tabViewBottomAccessory(isEnabled: playerManager.currentVideo != nil && !playerManager.isExpanded) {
-            MiniPlayerBar {
-                UIApplication.shared.sendAction(
-                    #selector(UIResponder.resignFirstResponder),
-                    to: nil,
-                    from: nil,
-                    for: nil
-                )
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    playerManager.isExpanded = true
-                }
-            }
-        }
         .overlay {
             if playerManager.isExpanded && playerManager.currentVideo != nil {
                 PersistentYouTubePlayerView {
@@ -64,6 +51,19 @@ struct ContentView: View {
                     }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if playerManager.currentVideo != nil {
+                FloatingMiniPlayer {
+                    UIApplication.shared.sendAction(
+                        #selector(UIResponder.resignFirstResponder),
+                        to: nil,
+                        from: nil,
+                        for: nil
+                    )
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                        playerManager.isExpanded = true
+                    }
+                }
+                .transition(.scale.combined(with: .opacity))
             }
         }
         .environment(session)

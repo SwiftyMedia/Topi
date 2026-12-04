@@ -33,7 +33,7 @@ final class MpvPlayerController {
     let glContext: EAGLContext = EAGLContext(api: .openGLES2)!
 
     private var handle: OpaquePointer?
-    private var renderContext: OpaquePointer?
+    private(set) var renderContext: OpaquePointer?
     private var pendingTarget: String?
     private var isConfigured = false
     private var eventTimer: Timer?
@@ -103,7 +103,27 @@ final class MpvPlayerController {
     }
 
     func attachRenderContext() {
-        guard renderContext == nil, let handle else { return }
+        guard renderContext == nil, handle != nil else { return }
+        guard let context = createRenderContext() else {
+            state = .failed("Couldn’t create the MPV renderer.")
+            return
+        }
+        renderContext = context
+    }
+
+    /// Creates an independent mpv render context on the same handle, used by
+    /// the floating mini player so it can show live video while the full
+    /// player is collapsed. Callers must pair it with `freeRenderContext`.
+    func makeRenderContext() -> OpaquePointer? {
+        createRenderContext()
+    }
+
+    func freeRenderContext(_ context: OpaquePointer) {
+        mpv_render_context_free(context)
+    }
+
+    private func createRenderContext() -> OpaquePointer? {
+        guard let handle else { return nil }
         EAGLContext.setCurrent(glContext)
 
         var initParams = mpv_opengl_init_params(
@@ -128,15 +148,14 @@ final class MpvPlayerController {
             }
         }
         guard result >= 0 else {
-            state = .failed("Couldn’t create the MPV renderer.")
             TopiLog.player.error("MPV renderer creation failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
-            return
+            return nil
         }
-        renderContext = context
+        return context
     }
 
-    func render(width: Int, height: Int, framebuffer framebufferID: Int32) {
-        guard let renderContext, width > 0, height > 0 else { return }
+    func render(width: Int, height: Int, framebuffer framebufferID: Int32, in context: OpaquePointer? = nil) {
+        guard let renderContext = context ?? self.renderContext, width > 0, height > 0 else { return }
 
         let targetFramebuffer = framebufferID
         // GL_RGBA8 (0x8058) matches the GLKView's RGBA8888 drawable; passing 0
@@ -441,9 +460,48 @@ struct MpvPlayerView: UIViewRepresentable {
     func updateUIView(_ view: MpvGLView, context: Context) {}
 }
 
+/// A GLKView that renders the controller into its own drawable using an
+/// optional dedicated render context (used by the floating mini player).
+struct MiniMpvPlayerView: UIViewRepresentable {
+    let controller: MpvPlayerController
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(controller: controller)
+    }
+
+    func makeUIView(context: Context) -> MpvGLView {
+        let view = MpvGLView(controller: controller)
+        if let glContext = view.context as EAGLContext? {
+            EAGLContext.setCurrent(glContext)
+        }
+        controller.configure()
+        view.renderContextOverride = controller.makeRenderContext()
+        return view
+    }
+
+    func updateUIView(_ view: MpvGLView, context: Context) {}
+
+    static func dismantleUIView(_ view: MpvGLView, coordinator: Coordinator) {
+        if let renderContext = view.renderContextOverride {
+            view.renderContextOverride = nil
+            coordinator.controller.freeRenderContext(renderContext)
+        }
+    }
+
+    final class Coordinator {
+        let controller: MpvPlayerController
+        init(controller: MpvPlayerController) {
+            self.controller = controller
+        }
+    }
+}
+
 final class MpvGLView: GLKView, GLKViewDelegate {
     private let controller: MpvPlayerController
     private var displayLink: CADisplayLink?
+    /// When set, frames render through this dedicated mpv render context
+    /// instead of the controller's primary one.
+    var renderContextOverride: OpaquePointer?
 
     init(controller: MpvPlayerController) {
         self.controller = controller
@@ -484,7 +542,8 @@ final class MpvGLView: GLKView, GLKViewDelegate {
         controller.render(
             width: Int(view.drawableWidth),
             height: Int(view.drawableHeight),
-            framebuffer: framebuffer
+            framebuffer: framebuffer,
+            in: renderContextOverride
         )
     }
 }
