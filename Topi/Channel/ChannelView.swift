@@ -240,7 +240,7 @@ struct ChannelView: View {
                 }
             case .releases, .podcasts, .playlists:
                 ForEach(content.playlists, id: \.playlistId) { playlist in
-                    ChannelPlaylistRow(playlist: playlist)
+                    PlaylistRowView(playlist: playlist)
                         .onAppear {
                             if playlist.playlistId == content.playlists.last?.playlistId {
                                 Task { await model.loadMore(using: session) }
@@ -343,7 +343,7 @@ private struct ChannelShortsGrid: View {
         LazyVGrid(columns: columns, spacing: 4) {
             ForEach(Array(videos.enumerated()), id: \.element.videoId) { index, video in
                 NavigationLink(value: ShortsRoute(videos: videos, startIndex: index)) {
-                    tile(video)
+                    ShortsTile(video: video)
                 }
                 .buttonStyle(.plain)
                 .onAppear {
@@ -353,107 +353,5 @@ private struct ChannelShortsGrid: View {
         }
         .padding(.horizontal, TopiTheme.pagePadding)
         .padding(.top, 12)
-    }
-
-    private func tile(_ video: YouTubeVideo) -> some View {
-        Color.clear
-            .aspectRatio(9 / 16, contentMode: .fit)
-            .overlay {
-                AsyncImage(url: URL(string: video.thumbnailURL ?? "https://i.ytimg.com/vi/\(video.videoId)/oar2.jpg")) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        TopiTheme.chip
-                    }
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if let views = video.viewCountText {
-                    Text(views)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.6), radius: 2)
-                        .lineLimit(1)
-                        .padding(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-                        )
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(video.title.isEmpty ? "Short" : video.title)
-            .accessibilityValue(video.viewCountText ?? "")
-    }
-}
-
-// MARK: - Playlist row
-
-private struct ChannelPlaylistRow: View {
-    let playlist: YouTubePlaylist
-
-    var body: some View {
-        NavigationLink(value: PlaylistRoute(playlistId: playlist.playlistId, title: playlist.title)) {
-            HStack(alignment: .top, spacing: 12) {
-                thumbnail
-                    .frame(width: TopiTheme.rowThumbWidth)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(playlist.title.isEmpty ? "Untitled playlist" : playlist.title)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if let count = playlist.videoCountText {
-                        Text(count)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, TopiTheme.pagePadding)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// A 16:9 thumbnail with a second card peeking out above it, the way
-    /// YouTube marks a playlist.
-    private var thumbnail: some View {
-        Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay {
-                AsyncImage(url: playlist.thumbnailURL.flatMap(URL.init(string:))) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        TopiTheme.chip
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(alignment: .bottomTrailing) {
-                if let count = playlist.videoCountText, count.rangeOfCharacter(from: .decimalDigits) != nil {
-                    Label(count, systemImage: "list.bullet")
-                        .labelStyle(.titleAndIcon)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(TopiTheme.badge, in: RoundedRectangle(cornerRadius: 4))
-                        .padding(6)
-                }
-            }
-            .padding(.top, 4)
-            .background(alignment: .top) {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(TopiTheme.textSecondary.opacity(0.35))
-                    .frame(height: 8)
-                    .padding(.horizontal, 8)
-            }
     }
 }

@@ -13,41 +13,107 @@ import SwiftyTube
 @MainActor
 @Observable
 final class YouTubeSearchModel {
-    private(set) var results: [YouTubeVideo] = []
+    /// A result row with an id that stays put across pages.
+    struct Entry: Identifiable {
+        let id: String
+        let item: YouTubeSearchItem
+    }
+
+    /// Result types the filter bar offers. Movies are left out: most are
+    /// paid and won't play.
+    static let resultTypes: [YouTubeSearchFilter] = [.video, .shorts, .channel, .playlist]
+
+    private(set) var entries: [Entry] = []
+    private(set) var correction: YouTubeSearchCorrection?
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
     private(set) var errorMessage: String?
-    private(set) var hasSearched = false
+    /// The query the results are for.
+    private(set) var activeQuery: String?
+    private(set) var options = YouTubeSearchOptions()
+    private(set) var suggestions: [String] = []
+    let recents = RecentSearches()
 
-    /// Query the current results belong to; continuation pages reuse it.
-    private var activeQuery: String?
+    var hasSearched: Bool { activeQuery != nil }
+
     private var continuation: String?
+    /// False after "Search instead for", so filters and refresh keep the
+    /// query as typed. A new search turns it back on.
+    private var correctsSpelling = true
+    /// Bumped by every new search, so a slower older one can't land on top.
+    private var generation = 0
 
-    func search(query: String, using session: YouTubeAccountSession) async {
+    // MARK: - Searching
+
+    /// Runs `query` with the current filters. `correctsSpelling: false` is
+    /// "Search instead for": YouTube keeps the query as typed.
+    func search(_ query: String, correctsSpelling: Bool = true, using session: YouTubeAccountSession) async {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !isLoading else { return }
+        guard !query.isEmpty else { return }
+        recents.add(query)
+        self.correctsSpelling = correctsSpelling
+        await run(query, keepingResults: false, using: session)
+    }
 
+    /// Searches the active query again for pull to refresh, keeping the
+    /// rows on screen until the new ones arrive.
+    func refresh(using session: YouTubeAccountSession) async {
+        guard let activeQuery else { return }
+        await run(activeQuery, keepingResults: true, using: session)
+    }
+
+    private func run(
+        _ query: String,
+        keepingResults: Bool,
+        using session: YouTubeAccountSession
+    ) async {
+        generation += 1
+        let current = generation
+        activeQuery = query
         isLoading = true
         errorMessage = nil
-        hasSearched = true
-        defer { isLoading = false }
+        if !keepingResults {
+            entries = []
+            correction = nil
+            continuation = nil
+        }
+        defer { if current == generation { isLoading = false } }
 
+        var options = options
+        options.correctsSpelling = correctsSpelling
         do {
-            let response = try await session.client.search(
-                query: query,
-                params: YouTubeSearchFilter.video.rawValue,
-                client: .web
-            )
+            let response = try await session.client.search(query: query, params: options.params, client: .web)
+            guard current == generation else { return }
             let page = YouTubeFeedParser.searchResults(in: response)
-            results = Self.unique(page.videos)
-            activeQuery = query
+            entries = []
+            append(page.items)
+            correction = page.correction
             continuation = page.continuation
         } catch {
-            results = []
-            activeQuery = nil
+            guard current == generation, !Self.isCancellation(error) else { return }
+            entries = []
+            correction = nil
             continuation = nil
             errorMessage = "Search is unavailable right now."
             TopiLog.search.error("YouTube search failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// New filters re-run the active query. Upload date and duration only
+    /// apply to videos, so a channel or playlist search drops them.
+    func setOptions(_ new: YouTubeSearchOptions, using session: YouTubeAccountSession) async {
+        var new = new
+        if new.type == .channel || new.type == .playlist {
+            new.uploadDate = nil
+            new.duration = nil
+        }
+        if new.type == .shorts {
+            new.duration = nil
+        }
+        guard new != options else { return }
+        options = new
+        if let activeQuery {
+            await run(activeQuery, keepingResults: false, using: session)
         }
     }
 
@@ -60,28 +126,64 @@ final class YouTubeSearchModel {
 
         isLoadingMore = true
         defer { isLoadingMore = false }
+        let current = generation
 
         do {
-            let response = try await session.client.search(
-                query: query,
-                continuation: token,
-                client: .web
-            )
+            let response = try await session.client.search(query: query, continuation: token, client: .web)
             // A new search may have replaced the results while this loaded.
-            guard activeQuery == query, continuation == token else { return }
+            guard current == generation, continuation == token else { return }
             let page = YouTubeFeedParser.searchResults(in: response)
-            let existing = Set(results.map(\.videoId))
-            results.append(contentsOf: Self.unique(page.videos).filter { !existing.contains($0.videoId) })
+            append(page.items)
             // The same token coming back means the results ran out.
             continuation = page.continuation != token ? page.continuation : nil
         } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            if Self.isCancellation(error) { return }
             TopiLog.search.error("Search continuation failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    private static func unique(_ videos: [YouTubeVideo]) -> [YouTubeVideo] {
-        var seen = Set<String>()
-        return videos.filter { seen.insert($0.videoId).inserted }
+    // MARK: - Suggestions
+
+    /// Autocomplete for `text`, after a short pause in typing. Called from a
+    /// `.task(id:)`, so typing again cancels the wait.
+    func updateSuggestions(for text: String) async {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else {
+            suggestions = []
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(180))
+            let results = try await SearchSuggestions.suggest(query: text)
+            guard !Task.isCancelled else { return }
+            suggestions = Array(results.prefix(10))
+        } catch {
+            if Self.isCancellation(error) { return }
+            TopiLog.search.debug("Suggestions failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// Adds a page of items, skipping videos, channels and playlists already
+    /// shown. Shelves are always new.
+    private func append(_ items: [YouTubeSearchItem]) {
+        var seen = Set(entries.map(\.id))
+        for item in items {
+            let id: String
+            switch item {
+            case .video(let video): id = "v:" + video.videoId
+            case .channel(let channel): id = "c:" + (channel.channelId ?? channel.title)
+            case .playlist(let playlist): id = "p:" + playlist.playlistId
+            case .shelf(let shelf):
+                id = "s:\(entries.count):" + (shelf.title ?? "") + (shelf.videos.first?.videoId ?? "")
+            }
+            guard seen.insert(id).inserted else { continue }
+            entries.append(Entry(id: id, item: item))
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 }

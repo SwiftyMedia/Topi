@@ -107,17 +107,20 @@ struct ShortsPager<TopBar: View>: View {
         .scrollPosition(id: $selectedIndex)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
-            // Top shade keeps the status icons readable over bright video.
-            VStack(spacing: 0) {
+            // Top shade keeps the status icons and the top bar readable over
+            // bright video; the bar sits just under the status bar.
+            ZStack(alignment: .top) {
                 LinearGradient(
                     colors: [Color.black.opacity(0.5), .clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 140)
+                .frame(height: 100)
+                .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
 
                 topBar()
+                    .padding(.top, 4)
             }
         }
         // A page pushed on top, a tab switch or going back pauses the short.

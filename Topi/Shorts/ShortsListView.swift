@@ -15,7 +15,6 @@ struct ShortsListView: View {
     @State private var selectedIndex: Int?
 
     @Environment(TopiPlayerManager.self) private var playerManager
-    @Environment(\.dismiss) private var dismiss
 
     init(videos: [YouTubeVideo], startIndex: Int) {
         _model = State(initialValue: YouTubeShortsModel(videos: videos))
@@ -23,26 +22,14 @@ struct ShortsListView: View {
     }
 
     var body: some View {
-        ShortsPager(model: model, selectedIndex: $selectedIndex) {
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.black.opacity(0.3), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                .padding(.leading, TopiTheme.pagePadding)
-                Spacer()
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        // The system back button over a see-through bar: a hidden bar loses
+        // swipe-back, and can't be hidden over an active search anyway.
+        ShortsPager(model: model, selectedIndex: $selectedIndex) { EmptyView() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
         .onAppear {
             playerManager.pauseForExternalPlayback()
             TopiOrientation.setPortrait()

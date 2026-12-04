@@ -61,6 +61,11 @@ final class AppRouter {
         )
     }
 
+    /// Pushes a page onto the current tab's stack.
+    func push(_ value: some Hashable) {
+        paths[selectedTab, default: NavigationPath()].append(value)
+    }
+
     /// Opens a channel page in the current tab, minimizing the player first
     /// so the page is visible.
     func openChannel(_ route: ChannelRoute, player: TopiPlayerManager) {
