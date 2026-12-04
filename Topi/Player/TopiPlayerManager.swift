@@ -28,6 +28,8 @@ final class TopiPlayerManager {
     private(set) var chapters: [YouTubeChapter] = []
     /// Description, upload date and subscriber count from the watch page.
     private(set) var videoDetails: YouTubeVideoDetails?
+    /// First live chat token while the current video is broadcasting.
+    private(set) var liveChatContinuation: String?
 
     var isExpanded = false
     var isFullscreen = false
@@ -130,6 +132,7 @@ final class TopiPlayerManager {
         selectedCaptionTrack = nil
         chapters = []
         videoDetails = nil
+        liveChatContinuation = nil
         resumePosition = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkURL = nil
@@ -163,7 +166,37 @@ final class TopiPlayerManager {
     }
 
     func applyPlaybackSpeed() {
-        player.setSpeed(TopiSettings.shared.playbackSpeed)
+        player.setSpeed(playbackSpeed)
+        updateNowPlaying()
+    }
+
+    /// Live streams always play at 1x: faster would just stall at the live edge.
+    private var playbackSpeed: Double {
+        currentVideo?.isLive == true ? 1 : TopiSettings.shared.playbackSpeed
+    }
+
+    /// "This live event will begin in 3 hours. Starts Dec 5 at 4:00 AM."
+    private static func upcomingMessage(_ error: UpcomingLiveStreamError) -> String {
+        var parts: [String] = []
+        if let reason = error.reason, !reason.isEmpty {
+            parts.append(reason)
+        }
+        if let start = error.scheduledStartTime {
+            let date = start.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+            parts.append("Starts \(date).")
+        }
+        return parts.isEmpty ? "This live stream hasn’t started yet." : parts.joined(separator: " ")
+    }
+
+    /// Switches the current video to live handling once the stream or the
+    /// watch page says it's broadcasting; feed rows don't always know.
+    private func markCurrentVideoLive(_ videoId: String) {
+        guard var video = currentVideo, video.videoId == videoId, !video.isLive else { return }
+        video.isLive = true
+        currentVideo = video
+        resumePosition = nil
+        progressStore.remove(for: videoId)
+        player.setSpeed(1)
         updateNowPlaying()
     }
 
@@ -193,7 +226,7 @@ final class TopiPlayerManager {
         player.configure()
         player.stop()
         player.clearSubtitles()
-        player.setSpeed(TopiSettings.shared.playbackSpeed)
+        player.setSpeed(playbackSpeed)
         streamTarget = nil
         streamError = nil
         likeCountText = nil
@@ -202,6 +235,7 @@ final class TopiPlayerManager {
         selectedCaptionTrack = nil
         chapters = []
         videoDetails = nil
+        liveChatContinuation = nil
 
         session?.recordWatch(video)
 
@@ -249,7 +283,7 @@ final class TopiPlayerManager {
         for attempt in 1...2 {
             if Task.isCancelled { return }
             do {
-                let resolvedTarget = try await YouTubeStreamTarget.resolve(
+                let resolved = try await YouTubeStreamTarget.resolveStream(
                     videoId: video.videoId,
                     using: client,
                     quality: quality
@@ -258,9 +292,20 @@ final class TopiPlayerManager {
                     await self?.session?.registerRemotePlayback(trackingUrl: trackingUrl)
                 }
                 if Task.isCancelled { return }
-                streamTarget = resolvedTarget
-                player.play(target: resolvedTarget, startAt: resumePosition)
-                player.setSpeed(TopiSettings.shared.playbackSpeed)
+                if resolved.isLive {
+                    markCurrentVideoLive(video.videoId)
+                }
+                streamTarget = resolved.target
+                player.play(
+                    target: resolved.target,
+                    startAt: resolved.isLive ? nil : resumePosition,
+                    hlsBitrate: resolved.hlsBitrate
+                )
+                player.setSpeed(playbackSpeed)
+                return
+            } catch let upcoming as UpcomingLiveStreamError {
+                if Task.isCancelled { return }
+                streamError = Self.upcomingMessage(upcoming)
                 return
             } catch {
                 if Task.isCancelled { return }
@@ -290,6 +335,10 @@ final class TopiPlayerManager {
             commentsContinuation = watch.commentsContinuation
             chapters = watch.chapters
             videoDetails = watch.details
+            liveChatContinuation = watch.liveChatContinuation
+            if watch.video?.isLive == true {
+                markCurrentVideoLive(videoId)
+            }
             fillMissingMetadata(from: watch.video, details: watch.details, for: videoId)
             if let isSubscribed = watch.isSubscribed,
                let channelId = watch.video?.channelId ?? video.channelId,
@@ -335,8 +384,11 @@ final class TopiPlayerManager {
             video.channelAvatarURL = avatar
             changed = true
         }
-        if video.viewCountText == nil, let views = watchVideo?.viewCountText {
+        // A live stream's "watching now" count is fresher on the watch page.
+        if video.viewCountText == nil || video.isLive, let views = watchVideo?.viewCountText,
+           views != video.viewCountText {
             video.viewCountText = views
+            video.shortViewCountText = nil
             changed = true
         }
         if video.publishedTimeText == nil, let published = details?.relativeDateText {
@@ -465,7 +517,7 @@ final class TopiPlayerManager {
         }
         let position = max(player.positionSeconds, 0)
         let duration = player.durationSeconds
-        let speed = TopiSettings.shared.playbackSpeed
+        let speed = playbackSpeed
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: video.title.isEmpty ? "Untitled video" : video.title,
@@ -474,7 +526,7 @@ final class TopiPlayerManager {
             MPNowPlayingInfoPropertyPlaybackRate: isPlayingNow ? speed : 0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1
         ]
-        if duration > 0 {
+        if duration > 0, !video.isLive {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
         if video.isLive {

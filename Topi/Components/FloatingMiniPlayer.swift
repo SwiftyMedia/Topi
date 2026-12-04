@@ -130,7 +130,7 @@ private struct MiniPlayerCard: View {
                 }
                 .padding(6)
 
-                // Bottom bar: play/pause + progress.
+                // Bottom bar: play/pause + progress (or LIVE).
                 VStack(spacing: 0) {
                     Spacer()
                     HStack(spacing: 8) {
@@ -143,7 +143,13 @@ private struct MiniPlayerCard: View {
                                 .frame(width: 24, height: 24)
                                 .background(.black.opacity(0.55), in: Circle())
                         }
-                        progressBar
+                        if video.isLive {
+                            // A live stream has no end to measure against.
+                            Spacer()
+                            LiveBadge()
+                        } else {
+                            progressBar
+                        }
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)

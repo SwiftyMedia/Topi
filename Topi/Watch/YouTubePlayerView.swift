@@ -19,6 +19,8 @@ struct PersistentYouTubePlayerView: View {
     @State private var showVideoDetails = false
     @State private var showChannelSheet = false
     @State private var showPlaylistPicker = false
+    @State private var liveChat = LiveChatModel()
+    @State private var showLiveChat = false
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -82,9 +84,16 @@ struct PersistentYouTubePlayerView: View {
                     }
                 }
 
-                Section {
-                    CommentsView(video: video, commentsContinuation: playerManager.commentsContinuation)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                if video.isLive, playerManager.liveChatContinuation != nil {
+                    Section {
+                        LiveChatPreview(model: liveChat) { showLiveChat = true }
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                    }
+                } else {
+                    Section {
+                        CommentsView(video: video, commentsContinuation: playerManager.commentsContinuation)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                    }
                 }
 
                 if !playerManager.relatedVideos.isEmpty {
@@ -104,6 +113,19 @@ struct PersistentYouTubePlayerView: View {
             .scrollContentBackground(.hidden)
         }
         .background(TopiTheme.background.ignoresSafeArea())
+        .task(id: playerManager.liveChatContinuation) {
+            // Polls only while the watch page is on screen.
+            guard let token = playerManager.liveChatContinuation else {
+                liveChat.reset()
+                return
+            }
+            await liveChat.run(continuation: token, client: session.client)
+        }
+        .sheet(isPresented: $showLiveChat) {
+            LiveChatSheet(model: liveChat)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
         .sheet(isPresented: $showVideoDetails) {
             if let video = playerManager.currentVideo {
                 VideoDetailsSheet(video: video)
@@ -143,7 +165,12 @@ struct PersistentYouTubePlayerView: View {
                     VStack(spacing: 0) {
                         topBar
                         Spacer()
-                        if showsSeekBar(for: video) {
+                        if video.isLive {
+                            LiveBadge()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                        } else if showsSeekBar(for: video) {
                             PlayerSeekBar(
                                 player: playerManager.player,
                                 chapters: playerManager.chapters,
@@ -264,7 +291,9 @@ struct PersistentYouTubePlayerView: View {
 
             qualityMenu
 
-            speedMenu
+            if playerManager.currentVideo?.isLive != true {
+                speedMenu
+            }
 
             Button {
                 playerManager.isFullscreen.toggle()

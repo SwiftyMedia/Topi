@@ -46,6 +46,7 @@ final class MpvPlayerController {
 
     private var hasLoadedFile = false
     private var pendingStartPosition: Double?
+    private var pendingHLSBitrate: Int?
     private var pendingSubtitle: SubtitleRequest?
 
     private struct SubtitleRequest {
@@ -95,7 +96,7 @@ final class MpvPlayerController {
         attachRenderContext()
 
         if let pendingTarget {
-            play(target: pendingTarget, startAt: pendingStartPosition)
+            play(target: pendingTarget, startAt: pendingStartPosition, hlsBitrate: pendingHLSBitrate)
         }
         if wantsPaused {
             setProperty("pause", value: "yes")
@@ -197,9 +198,12 @@ final class MpvPlayerController {
         play(target: url.absoluteString)
     }
 
-    func play(target: String, startAt: Double? = nil) {
+    /// - Parameter hlsBitrate: For HLS multivariant playlists (live streams), the bandwidth
+    ///   of the variant to play; nil lets mpv take the best one.
+    func play(target: String, startAt: Double? = nil, hlsBitrate: Int? = nil) {
         pendingTarget = target
         pendingStartPosition = startAt
+        pendingHLSBitrate = hlsBitrate
         hasLoadedFile = false
         guard let handle else {
             state = .loading
@@ -207,6 +211,9 @@ final class MpvPlayerController {
         }
 
         state = .loading
+        // mpv picks the highest variant at or under this rate. +1 so the
+        // exact variant still qualifies if the comparison is strict.
+        setProperty("hls-bitrate", value: hlsBitrate.map { String($0 + 1) } ?? "max")
         let result = "loadfile".withCString { loadfile in
             target.withCString { cURL in
                 "replace".withCString { replace in

@@ -10,6 +10,16 @@ import Observation
 import OSLog
 import SwiftyTube
 
+/// What the player needs to start a video.
+struct ResolvedStreamTarget {
+    /// mpv target: a URL, an HLS multivariant playlist or an EDL pair.
+    let target: String
+    /// Broadcasting right now.
+    let isLive: Bool
+    /// Live only: HLS variant bandwidth for mpv's `hls-bitrate`.
+    let hlsBitrate: Int?
+}
+
 enum YouTubeStreamTarget {
     static func resolve(
         videoId: String,
@@ -18,6 +28,23 @@ enum YouTubeStreamTarget {
         chain: [FallbackClient]? = nil,
         resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
     ) async throws -> String {
+        try await resolveStream(
+            videoId: videoId,
+            using: client,
+            quality: quality,
+            chain: chain,
+            resolvedFormatHandler: resolvedFormatHandler
+        ).target
+    }
+
+    /// Throws `UpcomingLiveStreamError` for streams that haven't started.
+    static func resolveStream(
+        videoId: String,
+        using client: InnerTubeClient,
+        quality: VideoQuality,
+        chain: [FallbackClient]? = nil,
+        resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
+    ) async throws -> ResolvedStreamTarget {
         var request = StreamResolveRequest(
             videoId: videoId,
             chain: chain ?? ClientFallbackChain.youtube,
@@ -33,13 +60,13 @@ enum YouTubeStreamTarget {
         }
         providers.resolvedFormatHandler = resolvedFormatHandler
 
-        let videoStream = try await StreamFallback.resolveVideo(
+        let resolved = try await StreamFallback.resolveVideoStream(
             request,
             using: client,
             providers: providers
         )
         let target: String
-        switch videoStream {
+        switch resolved.stream {
         case .muxed(let url):
             target = url
         case .split(let videoURL, let audioURL, let duration):
@@ -54,7 +81,11 @@ enum YouTubeStreamTarget {
         guard !target.isEmpty else {
             throw YouTubePlayerError.invalidStreamURL
         }
-        return target
+        return ResolvedStreamTarget(
+            target: target,
+            isLive: resolved.isLive,
+            hlsBitrate: resolved.hlsVariantBandwidth
+        )
     }
 }
 
