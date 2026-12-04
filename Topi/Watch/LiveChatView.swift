@@ -221,12 +221,18 @@ struct LiveChatContent: View {
             }
     }
 
+    private var spinner: some View {
+        ProgressView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder
     private var content: some View {
         switch model.status {
-        case .idle, .loading where model.messages.isEmpty:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .idle:
+            spinner
+        case .loading where model.messages.isEmpty:
+            spinner
         case .failed(let message) where model.messages.isEmpty:
             ContentUnavailableView("\(model.title) unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right",
                                    description: Text(message))

@@ -18,7 +18,6 @@ struct ChannelView: View {
     @Environment(AppRouter.self) private var router
     @State private var model: ChannelModel
     @State private var pageID = UUID()
-    @State private var isDescriptionExpanded = false
 
     init(route: ChannelRoute) {
         self.route = route
@@ -46,7 +45,7 @@ struct ChannelView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(TopiTheme.background)
+        .background(TopiTheme.background.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -69,117 +68,91 @@ struct ChannelView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let bannerURL = model.bannerURL.flatMap(Self.phoneSizedBanner), let url = URL(string: bannerURL) {
-                // Banners come cropped to about 6:1.
-                Color.clear
-                    .aspectRatio(6, contentMode: .fit)
-                    .overlay {
-                        AsyncImage(url: url) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                TopiTheme.chip
-                            }
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: TopiTheme.thumbRadius))
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            banner
 
-            HStack(spacing: 14) {
-                avatar
-                    .frame(width: 72, height: 72)
-                    .clipShape(Circle())
+            // The picture rises into the banner; Subscribe sits opposite it.
+            HStack(alignment: .bottom, spacing: 8) {
+                AvatarView(urlString: model.channel?.thumbnailURL ?? route.avatarURL, size: 84)
+                    .padding(3)
+                    .background(TopiTheme.background, in: Circle())
+                    .padding(.top, hasBanner ? -44 : 8)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 22, weight: .bold))
-                        .lineLimit(2)
-                    if let handle = model.channel?.handle {
-                        Text("@\(handle)")
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    if let stats = statsLine {
-                        Text(stats)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                            .lineLimit(1)
-                    }
+                Spacer(minLength: 8)
+
+                if session.isSubscribed(route.channelId) {
+                    NotificationBellMenu(channelId: route.channelId, videoId: model.anyVideoId)
                 }
-            }
-
-            if let description = model.channel?.description?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !description.isEmpty {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { isDescriptionExpanded.toggle() }
-                } label: {
-                    HStack(alignment: .lastTextBaseline, spacing: 4) {
-                        Text(description)
-                            .font(.system(size: 13))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                            .lineLimit(isDescriptionExpanded ? nil : 2)
-                            .multilineTextAlignment(.leading)
-                        Image(systemName: isDescriptionExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.primary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 8) {
                 SubscribeButton(
                     channelId: route.channelId,
                     details: ChannelSubscriptionInfo(
                         title: model.channel?.title ?? route.title,
                         thumbnailURL: model.channel?.thumbnailURL ?? route.avatarURL,
                         handle: model.channel?.handle
-                    ),
-                    fillsWidth: true
+                    )
                 )
-                if session.isSubscribed(route.channelId) {
-                    NotificationBellMenu(channelId: route.channelId, videoId: model.anyVideoId)
+            }
+            .padding(.horizontal, TopiTheme.pagePadding - 3)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 24, weight: .bold))
+                    .lineLimit(2)
+
+                if let stats = statsLine {
+                    Text(stats)
+                        .font(.topiMeta)
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(2)
+                }
+
+                if let description = model.channel?.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !description.isEmpty {
+                    ExpandableText(text: description, lineLimit: 2)
+                        .font(.topiMeta)
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .padding(.top, 4)
                 }
             }
+            .padding(.horizontal, TopiTheme.pagePadding)
+            .padding(.top, 10)
         }
-        .padding(.horizontal, TopiTheme.pagePadding)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
+    }
+
+    private var hasBanner: Bool { bannerURL != nil }
+
+    private var bannerURL: URL? {
+        model.bannerURL.flatMap(Self.phoneSizedBanner).flatMap(URL.init(string:))
     }
 
     @ViewBuilder
-    private var avatar: some View {
-        if let urlString = model.channel?.thumbnailURL ?? route.avatarURL, let url = URL(string: urlString) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    avatarPlaceholder
+    private var banner: some View {
+        if let bannerURL {
+            // The middle of the full banner: what YouTube keeps on every device.
+            Color.clear
+                .aspectRatio(3.4, contentMode: .fit)
+                .overlay {
+                    RemoteImage(url: bannerURL)
                 }
-            }
-        } else {
-            avatarPlaceholder
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    LinearGradient(colors: [.clear, TopiTheme.background.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 40)
+                }
         }
     }
 
-    private var avatarPlaceholder: some View {
-        Circle()
-            .fill(TopiTheme.chip)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-            }
-    }
-
+    /// "@handle · 1.2M subscribers · 300 videos"
     private var statsLine: String? {
-        let parts = [model.channel?.subscriberCountText, model.channel?.videoCountText]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+        let parts = [
+            model.channel?.handle.map { "@\($0)" },
+            model.channel?.subscriberCountText,
+            model.channel?.videoCountText
+        ]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var shareURL: URL? {
@@ -189,9 +162,12 @@ struct ChannelView: View {
         return URL(string: "https://www.youtube.com/channel/\(route.channelId)")
     }
 
-    /// Banners are served 2560 wide; half that is plenty on a phone.
-    private static func phoneSizedBanner(_ url: String) -> String {
-        url.replacingOccurrences(of: "=w2560-", with: "=w1280-")
+    /// Banners come cropped to a 6:1 strip at up to 2560 wide. Asking for
+    /// the uncropped image at 1280 gives a taller banner that's still sharp.
+    nonisolated private static func phoneSizedBanner(_ url: String) -> String {
+        var url = url.replacingOccurrences(of: #"=w\d+-"#, with: "=w1280-", options: .regularExpression)
+        url = url.replacingOccurrences(of: #"fcrop64=1,[0-9a-fA-F]+-"#, with: "", options: .regularExpression)
+        return url
     }
 
     // MARK: - Tabs

@@ -15,22 +15,26 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
+            // Icons only: the symbols say enough, and the bar stays slim.
             Tab(value: AppTab.home) {
                 YouTubeLoginView()
+                    .environment(\.appTab, .home)
             } label: {
-                Image(systemName: "house")
+                TabIcon(title: "Home", systemImage: "house")
             }
 
             Tab(value: AppTab.shorts) {
                 YouTubeShortsView()
+                    .environment(\.appTab, .shorts)
             } label: {
-                Image(systemName: "play.rectangle")
+                TabIcon(title: "Shorts", systemImage: "play.rectangle.on.rectangle")
             }
 
             Tab(value: AppTab.subscriptions) {
                 SubscriptionsView()
+                    .environment(\.appTab, .subscriptions)
             } label: {
-                Image(systemName: "play.square.stack")
+                TabIcon(title: "Subscriptions", systemImage: "rectangle.stack.badge.play")
             }
 
             Tab(value: AppTab.library) {
@@ -38,23 +42,22 @@ struct ContentView: View {
                     LibraryView()
                         .appDestinations()
                 }
+                .environment(\.appTab, .library)
             } label: {
-                Image(systemName: "person.crop.circle")
-                    .accessibilityLabel("You")
+                TabIcon(title: "Library", systemImage: "books.vertical")
             }
 
-            Tab(value: AppTab.search) {
+            // Search sits apart at the trailing end, where the thumb rests.
+            Tab(value: AppTab.search, role: .search) {
                 NavigationStack(path: router.path(for: .search)) {
                     YouTubeSearchView()
                         .appDestinations()
                 }
-            } label: {
-                Image(systemName: "magnifyingglass")
+                .environment(\.appTab, .search)
             }
-
         }
         .tint(.primary)
-        .tabBarMinimizeBehavior(.never)
+        .tabBarMinimizeBehavior(.onScrollDown)
         .overlay {
             if playerManager.isExpanded && playerManager.currentVideo != nil {
                 PersistentYouTubePlayerView {
@@ -62,9 +65,11 @@ struct ContentView: View {
                         playerManager.isExpanded = false
                     }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                // The overlay sits outside the tab view, so it needs its own tint.
+                .tint(.primary)
+                .transition(.move(edge: .bottom))
             } else if playerManager.currentVideo != nil {
-                FloatingMiniPlayer {
+                FloatingMiniPlayer(isHidden: floatingPlayerHidden) {
                     UIApplication.shared.sendAction(
                         #selector(UIResponder.resignFirstResponder),
                         to: nil,
@@ -79,7 +84,7 @@ struct ContentView: View {
             }
         }
         // Above the tab bar, and above the mini player when it's showing.
-        .toastHost(bottomPadding: playerManager.currentVideo != nil && !playerManager.isExpanded ? 220 : 90)
+        .toastHost(bottomPadding: showsFloatingPlayer ? 220 : 90)
         .environment(session)
         .environment(playerManager)
         .environment(router)
@@ -99,11 +104,7 @@ struct ContentView: View {
                 .environment(session)
                 .environment(playerManager)
         }
-        .sheet(isPresented: $session.isShowingWebLogin, onDismiss: {
-            if case .signingIn = session.state {
-                session.cancelSignIn()
-            }
-        }) {
+        .sheet(isPresented: $session.isShowingWebLogin, onDismiss: cancelPendingSignIn) {
             NavigationStack {
                 YouTubeLoginWebView { loginSession in
                     Task { await session.finishLogin(with: loginSession) }
@@ -118,5 +119,34 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// Shorts have their own player, so the floating one hides over them,
+    /// going by the selected tab so it's settled in the same frame. It's
+    /// hidden in place rather than removed, so it comes back paused, where
+    /// you left it, with no rebuild.
+    private var floatingPlayerHidden: Bool {
+        playerManager.isShowingShorts(in: router.selectedTab)
+    }
+
+    private var showsFloatingPlayer: Bool {
+        playerManager.currentVideo != nil && !playerManager.isExpanded && !floatingPlayerHidden
+    }
+
+    private func cancelPendingSignIn() {
+        if case .signingIn = session.state {
+            session.cancelSignIn()
+        }
+    }
+}
+
+/// A tab bar icon with its name kept for VoiceOver.
+private struct TabIcon: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .accessibilityLabel(Text(title))
     }
 }

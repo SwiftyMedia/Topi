@@ -10,7 +10,7 @@ import SwiftUI
 import SwiftyTube
 
 /// "Save to playlist" sheet: Watch Later, the user's playlists, and
-/// playlist creation. Also offers the local Saved list for signed-out use.
+/// playlist creation.
 struct PlaylistPickerSheet: View {
     let video: YouTubeVideo
 
@@ -41,6 +41,10 @@ struct PlaylistPickerSheet: View {
                         thumbnailURL: nil,
                         requiresSignIn: true
                     )
+                } footer: {
+                    if !session.isSignedIn {
+                        Text("Sign in to save videos to Watch Later and your playlists.")
+                    }
                 }
 
                 if session.isSignedIn {
@@ -77,29 +81,6 @@ struct PlaylistPickerSheet: View {
                         } label: {
                             Label("Create New Playlist", systemImage: "plus.circle")
                         }
-                    }
-                }
-
-                Section {
-                    Button {
-                        let wasSaved = session.isSaved(video.videoId)
-                        session.toggleSave(for: video)
-                        if !wasSaved {
-                            addedPlaylistIds.insert("__local__")
-                        }
-                    } label: {
-                        HStack {
-                            Label("Saved Locally", systemImage: "bookmark")
-                            Spacer()
-                            if session.isSaved(video.videoId) || addedPlaylistIds.contains("__local__") {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(TopiTheme.link)
-                            }
-                        }
-                    }
-                } footer: {
-                    if !session.isSignedIn {
-                        Text("Sign in to add videos to YouTube playlists.")
                     }
                 }
             }

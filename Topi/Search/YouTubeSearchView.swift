@@ -74,7 +74,7 @@ struct YouTubeSearchView: View {
 
     private var results: some View {
         ScrollView {
-            LazyVStack(spacing: 20, pinnedViews: [.sectionHeaders]) {
+            LazyVStack(spacing: 16, pinnedViews: [.sectionHeaders]) {
                 Section {
                     if let correction = model.correction {
                         SearchCorrectionBanner(correction: correction) { text, correctsSpelling in

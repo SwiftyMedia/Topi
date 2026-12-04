@@ -93,10 +93,10 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         videoView.playerLayer.videoGravity = .resizeAspect
         playerObservations = [
             player.observe(\.timeControlStatus) { [weak self] _, _ in
-                Task { @MainActor in self?.refreshState() }
+                Task { @MainActor [weak self] in self?.refreshState() }
             },
             player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
-                Task { @MainActor in self?.refreshState() }
+                Task { @MainActor [weak self] in self?.refreshState() }
             }
         ]
         timeObserver = player.addPeriodicTimeObserver(
@@ -167,7 +167,7 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         guard let item else { return }
         itemObservation = item.observe(\.status) { [weak self] item, _ in
             guard item.status == .failed else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.player.currentItem === item, self.isActive else { return }
                 TopiLog.player.error("AVPlayer item failed: \(item.error?.localizedDescription ?? "", privacy: .public)")
                 self.onFailure?()

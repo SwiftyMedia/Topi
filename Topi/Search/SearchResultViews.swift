@@ -124,10 +124,13 @@ struct SearchShortsShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(shelf.title ?? "Shorts", systemImage: "play.rectangle.on.rectangle.fill")
-                .font(.system(size: 18, weight: .bold))
-                .labelStyle(.titleAndIcon)
-                .padding(.horizontal, TopiTheme.pagePadding)
+            HStack(spacing: 8) {
+                Image(systemName: "play.rectangle.on.rectangle.fill")
+                    .foregroundStyle(TopiTheme.accent)
+                Text(shelf.title ?? "Shorts")
+            }
+            .font(.system(size: 18, weight: .bold))
+            .padding(.horizontal, TopiTheme.pagePadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 8) {
@@ -163,7 +166,7 @@ struct SearchCorrectionBanner: View {
                     Button {
                         onSearch(original, false)
                     } label: {
-                        Text("Search instead for \(Text(original).foregroundStyle(TopiTheme.link))")
+                        Text("Search instead for \(Text(original).foregroundStyle(TopiTheme.accent))")
                             .font(.system(size: 14))
                             .foregroundStyle(TopiTheme.textSecondary)
                     }
@@ -173,7 +176,7 @@ struct SearchCorrectionBanner: View {
                 Button {
                     onSearch(correction.correctedQuery, true)
                 } label: {
-                    Text("Did you mean: \(Text(correction.correctedQuery).bold().italic().foregroundStyle(TopiTheme.link))")
+                    Text("Did you mean: \(Text(correction.correctedQuery).bold().italic().foregroundStyle(TopiTheme.accent))")
                         .font(.system(size: 14))
                         .foregroundStyle(TopiTheme.textSecondary)
                 }

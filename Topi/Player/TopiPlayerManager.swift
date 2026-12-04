@@ -69,6 +69,9 @@ final class TopiPlayerManager {
 
     var isExpanded = false
     var isFullscreen = false
+    private(set) var isZoomedToFill = false
+    /// Shorts screens on screen right now, by tab; see `isShowingShorts(in:)`.
+    private(set) var visibleShortsScreens: [AppTab: Int] = [:]
 
     let player = MpvPlayerController()
     /// Has the video during picture in picture and AirPlay, which mpv
@@ -171,14 +174,6 @@ final class TopiPlayerManager {
             player.resume()
         }
         updateNowPlaying()
-    }
-
-    func pauseForExternalPlayback() {
-        if case .playing = player.state {
-            player.pause()
-            saveCurrentProgress()
-            updateNowPlaying()
-        }
     }
 
     func retryCurrent() {
@@ -1309,6 +1304,52 @@ extension TopiPlayerManager {
                 TopiLog.player.error("No HLS stream for \(video.videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
             return nil
+        }
+    }
+}
+
+// MARK: - Zoom
+
+extension TopiPlayerManager {
+    /// Pinch to zoom in fullscreen: crops the picture to fill the screen,
+    /// in mpv and in AVPlayer alike.
+    func setZoomToFill(_ fill: Bool) {
+        guard isZoomedToFill != fill else { return }
+        isZoomedToFill = fill
+        player.setZoomToFill(fill)
+        handoff.videoView.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+}
+
+// MARK: - Shorts
+
+extension TopiPlayerManager {
+    /// While a Shorts pager is on screen the floating player steps aside;
+    /// it comes back, paused, once you leave. Asked per tab so a tab switch
+    /// settles it in the same frame: SwiftUI tells the old tab it's gone
+    /// only after the new one is up.
+    func isShowingShorts(in tab: AppTab) -> Bool {
+        visibleShortsScreens[tab, default: 0] > 0
+    }
+
+    /// Counted rather than flagged: pushing one Shorts pager over another
+    /// shows the new one before the old one goes.
+    func shortsScreenAppeared(in tab: AppTab) {
+        visibleShortsScreens[tab, default: 0] += 1
+        pauseForExternalPlayback()
+    }
+
+    func shortsScreenDisappeared(in tab: AppTab) {
+        visibleShortsScreens[tab] = max(0, visibleShortsScreens[tab, default: 0] - 1)
+    }
+
+    /// Pauses the main video (saving where it got to) so another player
+    /// can have the sound.
+    func pauseForExternalPlayback() {
+        if case .playing = player.state {
+            player.pause()
+            saveCurrentProgress()
+            updateNowPlaying()
         }
     }
 }

@@ -9,17 +9,28 @@ import SwiftUI
 import SwiftyTube
 
 /// YouTube-style feed card: edge-to-edge 16:9 thumbnail with a duration
-/// badge, then channel avatar, title, meta line and a ⋮ menu.
+/// badge, then channel avatar, title, meta line and a ⋮ menu. The compact
+/// style puts a small thumbnail beside the text, for playlist pages.
 struct VideoRowView: View {
+    enum Style {
+        case feed
+        case compact
+    }
+
     let video: YouTubeVideo
     /// Off on the channel's own page, where avatar and name would repeat.
     var showsChannel = true
+    var style: Style = .feed
     let onSelect: () -> Void
 
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(AppRouter.self) private var router
     @State private var showPlaylistPicker = false
+
+    private var channelAvatarURL: String? {
+        video.channelAvatarURL ?? ChannelAvatarStore.shared.avatarURL(for: video.channelId)
+    }
 
     var body: some View {
         if session.isNotInterested(video.videoId) {
@@ -30,7 +41,28 @@ struct VideoRowView: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Group {
+            switch style {
+            case .feed: feedLayout
+            case .compact: compactLayout
+            }
+        }
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .contentShape(Rectangle())
+        .contextMenu {
+            menuActions
+        } preview: {
+            YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
+                .aspectRatio(16 / 9, contentMode: .fill)
+                .frame(width: 320, height: 180)
+        }
+        .sheet(isPresented: $showPlaylistPicker) {
+            PlaylistPickerSheet(video: video)
+        }
+    }
+
+    private var feedLayout: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Button(action: onSelect) {
                 thumbnail
                     .aspectRatio(16 / 9, contentMode: .fit)
@@ -40,15 +72,10 @@ struct VideoRowView: View {
                             WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: TopiTheme.thumbRadius, style: .continuous))
                     .overlay(alignment: .bottomTrailing) {
-                        if let badge = durationBadgeText {
-                            Text(badge)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(video.isLive ? TopiTheme.liveRed : TopiTheme.badge, in: RoundedRectangle(cornerRadius: 4))
+                        if let badge = video.badgeText {
+                            DurationBadge(text: badge, isLive: video.isLive)
                                 .padding(8)
                         }
                     }
@@ -63,29 +90,29 @@ struct VideoRowView: View {
                             ChannelRoute(
                                 channelId: channelId,
                                 title: video.channelTitle,
-                                avatarURL: video.channelAvatarURL
+                                avatarURL: channelAvatarURL
                             ),
                             player: playerManager
                         )
                     } label: {
-                        channelAvatar
-                            .frame(width: TopiTheme.feedAvatar, height: TopiTheme.feedAvatar)
-                            .clipShape(Circle())
+                        AvatarView(urlString: channelAvatarURL)
                     }
                     .buttonStyle(.plain)
                     .disabled(video.channelId == nil)
+                    .task(id: video.channelId) { requestChannelAvatar() }
+                    .accessibilityLabel(video.channelTitle ?? "Channel")
                 }
 
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(video.title.isEmpty ? "Untitled video" : video.title)
-                            .font(.system(size: 15))
+                            .font(.topiTitle)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
-                        if let subtitle = metadataLine {
+                        if let subtitle = video.metaLine(includingChannel: showsChannel) {
                             Text(subtitle)
-                                .font(.system(size: 12))
+                                .font(.topiMeta)
                                 .foregroundStyle(TopiTheme.textSecondary)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
@@ -95,29 +122,85 @@ struct VideoRowView: View {
                 }
                 .buttonStyle(.plain)
 
-                Menu {
-                    menuActions
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("More actions")
+                menuButton
             }
-            .padding(.top, 12)
-            .padding(.leading, TopiTheme.pagePadding)
-            .padding(.trailing, 4)
         }
-        .padding(.bottom, 8)
-        .contentShape(Rectangle())
-        .contextMenu {
+    }
+
+    /// Thumbnail on the left; title, channel (with its picture) and views
+    /// on the right.
+    private var compactLayout: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Button(action: onSelect) {
+                thumbnail
+                    .frame(width: 160, height: 90)
+                    .overlay(alignment: .bottom) {
+                        if !video.isLive {
+                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: TopiTheme.smallThumbRadius, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if let badge = video.badgeText {
+                            DurationBadge(text: badge, isLive: video.isLive)
+                                .padding(5)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onSelect) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(video.title.isEmpty ? "Untitled video" : video.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if showsChannel, let channel = video.channelTitle, !channel.isEmpty {
+                        HStack(spacing: 6) {
+                            AvatarView(urlString: channelAvatarURL, size: 18)
+                            Text(channel)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TopiTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .task(id: video.channelId) { requestChannelAvatar() }
+                    }
+
+                    if let meta = video.metaLine(includingChannel: false) {
+                        Text(meta)
+                            .font(.system(size: 12))
+                            .foregroundStyle(TopiTheme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            menuButton
+        }
+    }
+
+    private var menuButton: some View {
+        Menu {
             menuActions
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(TopiTheme.textSecondary)
+                .rotationEffect(.degrees(90))
+                .frame(width: 28, height: 32)
+                .contentShape(Rectangle())
         }
-        .sheet(isPresented: $showPlaylistPicker) {
-            PlaylistPickerSheet(video: video)
-        }
+        .padding(.trailing, -8)
+        .accessibilityLabel("More actions")
+    }
+
+    /// Some lists (Watch later, liked videos) leave out the channel picture.
+    private func requestChannelAvatar() {
+        guard video.channelAvatarURL == nil, let channelId = video.channelId else { return }
+        ChannelAvatarStore.shared.request(channelId, using: session)
     }
 
     @ViewBuilder
@@ -223,48 +306,6 @@ struct VideoRowView: View {
     private var thumbnailURL: URL? {
         guard let thumbnailURL = video.thumbnailURL else { return nil }
         return URL(string: thumbnailURL)
-    }
-
-    private var durationBadgeText: String? {
-        if video.isLive { return "LIVE" }
-        guard let seconds = video.durationSeconds, seconds > 0 else { return nil }
-        return DurationFormat.playbackTime(TimeInterval(seconds))
-    }
-
-    private var metadataLine: String? {
-        let parts = [
-            showsChannel ? video.channelTitle : nil,
-            video.shortViewCountText ?? video.viewCountText,
-            video.publishedTimeText
-        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: " • ")
-    }
-
-    @ViewBuilder
-    private var channelAvatar: some View {
-        if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    fallbackAvatar
-                }
-            }
-        } else {
-            fallbackAvatar
-        }
-    }
-
-    private var fallbackAvatar: some View {
-        Circle()
-            .fill(TopiTheme.chip)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.caption)
-                    .foregroundStyle(TopiTheme.textSecondary)
-            }
     }
 }
 

@@ -10,7 +10,6 @@ import SwiftyTube
 
 struct AccountSettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var settings = TopiSettings.shared
@@ -21,8 +20,6 @@ struct AccountSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                accountSection
-
                 Section("Playback") {
                     Picker(selection: $settings.videoQuality) {
                         ForEach(TopiVideoQuality.allCases) { quality in
@@ -95,11 +92,11 @@ struct AccountSettingsView: View {
                         }
                         .disabled(isSigningOut)
                     } footer: {
-                        Text("Removes your YouTube session from this device. Local watch history and saved videos are kept.")
+                        Text("Removes your YouTube session from this device. Your local watch history is kept.")
                     }
                 }
             }
-            .navigationTitle("Account")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -123,92 +120,5 @@ struct AccountSettingsView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
-    }
-
-    private var accountSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 14) {
-                    accountAvatar
-                        .frame(width: 52, height: 52)
-                        .clipShape(Circle())
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(session.account?.name ?? "Guest")
-                            .font(.headline)
-                            .lineLimit(1)
-
-                        if let subtitle = accountSubtitle {
-                            Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } else if !session.isSignedIn {
-                            Text("Not signed in")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if session.isSignedIn, let channelId = session.account?.channelId {
-                        Button("View channel") {
-                            openURL(URL(string: "https://www.youtube.com/channel/\(channelId)")!)
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.accentColor, in: Capsule())
-                        .foregroundStyle(.white)
-                    }
-                }
-
-                if !session.isSignedIn {
-                    Button("Sign In") {
-                        session.requestSignIn()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    @ViewBuilder
-    private var accountAvatar: some View {
-        if let thumbnailUrl = session.account?.thumbnailUrl,
-           let url = URL(string: thumbnailUrl) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    fallbackAvatar
-                }
-            }
-        } else {
-            fallbackAvatar
-        }
-    }
-
-    private var fallbackAvatar: some View {
-        Circle()
-            .fill(.quaternary)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-    }
-
-    private var accountSubtitle: String? {
-        guard let account = session.account else { return nil }
-        if let handle = account.channelHandle, !handle.isEmpty { return handle }
-        if let email = account.email, !email.isEmpty { return email }
-        return nil
     }
 }

@@ -27,28 +27,20 @@ struct SearchSuggestionsList: View {
                 Text("Your recent searches will show up here.")
             }
         } else {
-            List {
-                if trimmed.isEmpty {
-                    Section {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if trimmed.isEmpty {
+                        recentHeader
                         ForEach(recents.queries, id: \.self) { recentRow($0) }
-                    } header: {
-                        HStack {
-                            Text("Recent")
-                            Spacer()
-                            Button("Clear") { confirmClear = true }
-                                .font(.system(size: 14, weight: .medium))
-                                .buttonStyle(.borderless)
+                    } else {
+                        ForEach(matchingRecents, id: \.self) { recentRow($0) }
+                        ForEach(liveSuggestions, id: \.self) { suggestion in
+                            row(suggestion, icon: "magnifyingglass")
                         }
                     }
-                } else {
-                    ForEach(matchingRecents, id: \.self) { recentRow($0) }
-                    ForEach(liveSuggestions, id: \.self) { suggestion in
-                        row(suggestion, icon: "magnifyingglass")
-                    }
                 }
+                .padding(.bottom, 12)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .confirmationDialog("Clear recent searches?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear All", role: .destructive) { recents.clear() }
@@ -56,6 +48,20 @@ struct SearchSuggestionsList: View {
                 Text("They're only kept on this device.")
             }
         }
+    }
+
+    private var recentHeader: some View {
+        HStack {
+            Text("Recent searches")
+                .font(.headline)
+            Spacer()
+            Button("Clear") { confirmClear = true }
+                .font(.subheadline)
+                .foregroundStyle(TopiTheme.accent)
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .padding(.vertical, 8)
     }
 
     private var trimmed: String {
@@ -73,12 +79,7 @@ struct SearchSuggestionsList: View {
     }
 
     private func recentRow(_ query: String) -> some View {
-        row(query, icon: "clock.arrow.circlepath")
-            .swipeActions {
-                Button("Remove", systemImage: "trash", role: .destructive) {
-                    recents.remove(query)
-                }
-            }
+        row(query, icon: "clock.arrow.trianglehead.counterclockwise.rotate.90")
             .contextMenu {
                 Button("Remove from Recent", systemImage: "trash", role: .destructive) {
                     recents.remove(query)
@@ -87,33 +88,40 @@ struct SearchSuggestionsList: View {
     }
 
     private func row(_ query: String, icon: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundStyle(TopiTheme.textSecondary)
-                .frame(width: 22)
-            highlighted(query)
-                .font(.system(size: 16))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                onFill(query)
-            } label: {
-                Image(systemName: "arrow.up.left")
-                    .font(.system(size: 15))
-                    .foregroundStyle(TopiTheme.textSecondary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16))
+                    .foregroundStyle(TopiTheme.accent)
+                    .frame(width: 22)
+                highlighted(query)
+                    .font(.system(size: 16))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    onFill(query)
+                } label: {
+                    Image(systemName: "arrow.up.left")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(TopiTheme.accent)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit “\(query)”")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Edit “\(query)”")
+            .padding(.horizontal, TopiTheme.pagePadding)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .onTapGesture { onSearch(query) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onSearch(query) }
+
+            Divider()
+                .padding(.leading, TopiTheme.pagePadding + 34)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onSearch(query) }
-        .listRowBackground(Color.clear)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onSearch(query) }
     }
 
     /// The part you haven't typed yet in bold, as YouTube shows it.

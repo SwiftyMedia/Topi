@@ -71,6 +71,20 @@ final class CommentsViewModel {
         await task.value
     }
 
+    /// Loads unless this video's comments are already here or on the way;
+    /// the watch page's bubble hands its model to the full panel.
+    func loadIfNeeded(videoId: String, initialContinuation: String? = nil) async {
+        if loadedVideoId == videoId, loadedInitialContinuation == initialContinuation {
+            switch status {
+            case .loading, .ready, .loadingMore, .disabled:
+                return
+            case .idle, .error:
+                break
+            }
+        }
+        await load(videoId: videoId, initialContinuation: initialContinuation)
+    }
+
     func setSort(_ sort: CommentSort) async {
         guard sort != self.sort, let service else { return }
         let token = sort == .top ? topToken : newestToken

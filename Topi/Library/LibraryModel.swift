@@ -24,14 +24,14 @@ final class LibraryModel {
     private(set) var isLoadingMoreLikes = false
     private(set) var likesError: String?
     private(set) var likesContinuation: String?
+    /// How many videos you've liked, as YouTube counts them.
+    private(set) var likesTotalCount: Int?
 
     func mergedHistory(local: [YouTubeVideo]) -> [YouTubeVideo] {
         var seen = Set<String>()
         var combined: [YouTubeVideo] = []
-        for video in local + remoteHistory {
-            if seen.insert(video.videoId).inserted {
-                combined.append(video)
-            }
+        for video in local + remoteHistory where seen.insert(video.videoId).inserted {
+            combined.append(video)
         }
         return combined
     }
@@ -89,15 +89,30 @@ final class LibraryModel {
         }
     }
 
+    /// The likes load in flight. It runs on its own, so leaving the
+    /// Library (pushing the Liked page) doesn't cancel it; everyone who asks
+    /// meanwhile waits for the same load.
+    @ObservationIgnored private var likesLoad: Task<Void, Never>?
+
     func refreshLikes(using session: YouTubeAccountSession) async {
         guard session.isSignedIn else {
             likedVideos = []
             likesContinuation = nil
+            likesTotalCount = nil
             likesError = nil
             return
         }
-        guard !isLoadingLikes else { return }
+        if let likesLoad {
+            await likesLoad.value
+            return
+        }
+        let load = Task { await fetchLikes(using: session) }
+        likesLoad = load
+        await load.value
+        if likesLoad == load { likesLoad = nil }
+    }
 
+    private func fetchLikes(using session: YouTubeAccountSession) async {
         isLoadingLikes = true
         likesError = nil
         defer { isLoadingLikes = false }
@@ -110,6 +125,7 @@ final class LibraryModel {
             let videos = YouTubeFeedParser.videos(in: response)
             likedVideos = videos
             likesContinuation = YouTubeFeedParser.continuation(in: response)
+            likesTotalCount = YouTubeFeedParser.playlistVideoCount(in: response) ?? likesTotalCount
             session.markLikedVideos(videos)
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -152,6 +168,7 @@ final class LibraryModel {
         historyError = nil
         likedVideos = []
         likesContinuation = nil
+        likesTotalCount = nil
         likesError = nil
     }
 }

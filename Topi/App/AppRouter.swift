@@ -17,6 +17,11 @@ enum AppTab: Hashable {
     case search
 }
 
+extension EnvironmentValues {
+    /// The tab a view sits in, set on each tab's root.
+    @Entry var appTab: AppTab?
+}
+
 /// A channel page. Title and avatar are what the opener already knows, shown
 /// until the page loads.
 struct ChannelRoute: Hashable {
@@ -35,8 +40,6 @@ struct ShortsRoute: Hashable {
     let videos: [YouTubeVideo]
     let startIndex: Int
 }
-
-struct SearchRoute: Hashable {}
 
 /// Each tab's navigation path, so a page can be pushed from outside the
 /// tab's own views: the watch page sits in an overlay above all of them.
@@ -92,7 +95,7 @@ final class AppRouter {
 }
 
 extension View {
-    /// Pages any tab can push: channels, playlists, a Shorts list, search.
+    /// Pages any tab can push: channels, playlists, a Shorts list.
     /// Apply once, inside each tab's `NavigationStack`.
     func appDestinations() -> some View {
         self
@@ -104,9 +107,6 @@ extension View {
             }
             .navigationDestination(for: ShortsRoute.self) { route in
                 ShortsListView(videos: route.videos, startIndex: route.startIndex)
-            }
-            .navigationDestination(for: SearchRoute.self) { _ in
-                YouTubeSearchView()
             }
     }
 }

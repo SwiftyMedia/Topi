@@ -15,7 +15,6 @@ struct YouTubeShortsView: View {
     @State private var model = YouTubeShortsModel()
     @State private var selectedIndex: Int?
 
-    @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(AppRouter.self) private var router
 
@@ -41,26 +40,23 @@ struct YouTubeShortsView: View {
                         .background(TopiTheme.chipSelected, in: Capsule())
                     }
                 } else {
-                    ShortsPager(model: model, selectedIndex: $selectedIndex) {
-                        HStack {
-                            Spacer()
-                            NavigationLink(value: SearchRoute()) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 40, height: 40)
-                                    .background(.black.opacity(0.3), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Search")
-                            .padding(.trailing, TopiTheme.pagePadding)
-                        }
-                    }
+                    ShortsPager(model: model, selectedIndex: $selectedIndex)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The tab's name where every tab has it, over the video. Taps
+            // pass through to the short.
+            .overlay(alignment: .top) {
+                TabHeader("Shorts")
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+                    .allowsHitTesting(false)
+            }
             .background(Color.black.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            // On the root page only: a channel pushed on top brings the
+            // floating player back.
+            .shortsScreen()
             .appDestinations()
         }
         .task {
@@ -70,7 +66,6 @@ struct YouTubeShortsView: View {
             }
         }
         .onAppear {
-            playerManager.pauseForExternalPlayback()
             TopiOrientation.setPortrait()
         }
         .onDisappear {
@@ -79,14 +74,42 @@ struct YouTubeShortsView: View {
     }
 }
 
+/// Marks a screen that plays Shorts: the main video pauses and the
+/// floating player hides until the screen goes away.
+private struct ShortsScreenModifier: ViewModifier {
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(AppRouter.self) private var router
+    @Environment(\.appTab) private var appTab
+    /// The tab this screen was counted in, so it's uncounted from the same one.
+    @State private var countedTab: AppTab?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                let tab = appTab ?? router.selectedTab
+                countedTab = tab
+                playerManager.shortsScreenAppeared(in: tab)
+            }
+            .onDisappear {
+                guard let tab = countedTab else { return }
+                countedTab = nil
+                playerManager.shortsScreenDisappeared(in: tab)
+            }
+    }
+}
+
+extension View {
+    func shortsScreen() -> some View {
+        modifier(ShortsScreenModifier())
+    }
+}
+
 // MARK: - Pager
 
 /// The vertical pager, shared by the Shorts tab and a channel's Shorts.
-/// `topBar` sits over the top edge: search on the tab, back on a channel's.
-struct ShortsPager<TopBar: View>: View {
+struct ShortsPager: View {
     let model: YouTubeShortsModel
     @Binding var selectedIndex: Int?
-    @ViewBuilder let topBar: () -> TopBar
 
     @Environment(YouTubeAccountSession.self) private var session
     @State private var isOnScreen = false
@@ -107,21 +130,16 @@ struct ShortsPager<TopBar: View>: View {
         .scrollPosition(id: $selectedIndex)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
-            // Top shade keeps the status icons and the top bar readable over
-            // bright video; the bar sits just under the status bar.
-            ZStack(alignment: .top) {
-                LinearGradient(
-                    colors: [Color.black.opacity(0.5), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 100)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-
-                topBar()
-                    .padding(.top, 4)
-            }
+            // Top shade keeps the status icons, the tab's title and a pushed
+            // page's back button readable over bright video.
+            LinearGradient(
+                colors: [Color.black.opacity(0.5), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 100)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
         }
         // A page pushed on top, a tab switch or going back pauses the short.
         .onAppear { isOnScreen = true }
@@ -493,7 +511,7 @@ private struct ShortsProgressBar: View {
                 Rectangle()
                     .fill(Color.white.opacity(0.24))
                 Rectangle()
-                    .fill(Color.white)
+                    .fill(TopiTheme.accent)
                     .frame(width: geo.size.width * fraction)
             }
             .frame(height: 3)

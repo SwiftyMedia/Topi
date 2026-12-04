@@ -13,8 +13,6 @@ enum LibraryRoute: Hashable {
     case history
     case likes
     case playlists
-    case saved
-    case subscriptions
 }
 
 struct LibraryView: View {
@@ -22,48 +20,30 @@ struct LibraryView: View {
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var model = LibraryModel()
     @State private var loadedForState: YouTubeAccountSession.State?
+    @State private var isConfirmingSignOut = false
+    @State private var isSigningOut = false
+
+    private let tileColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
     var body: some View {
-        List {
-                Section {
-                    profileHeader
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                        .listRowBackground(Color.clear)
+        VStack(spacing: 0) {
+            // No account picture here: the account card below is the account.
+            TabHeader("Library") {
+                Button {
+                    session.isShowingAccountSheet = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 21, weight: .medium))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
                 }
-
-                Section("History") {
-                    NavigationLink(value: LibraryRoute.history) {
-                        Label("Watch History", systemImage: "clock.arrow.circlepath")
-                    }
-                }
-
-                Section("Library") {
-                    NavigationLink(value: LibraryRoute.likes) {
-                        Label("Liked Videos", systemImage: "hand.thumbsup")
-                    }
-
-                    NavigationLink(value: PlaylistRoute(
-                        playlistId: YouTubeFeeds.watchLaterPlaylistId,
-                        title: "Watch Later"
-                    )) {
-                        Label("Watch Later", systemImage: "clock")
-                    }
-
-                    NavigationLink(value: LibraryRoute.playlists) {
-                        Label("Your Playlists", systemImage: "play.square.stack")
-                    }
-
-                    NavigationLink(value: LibraryRoute.saved) {
-                        Label("Saved Videos", systemImage: "bookmark")
-                    }
-
-                    NavigationLink(value: LibraryRoute.subscriptions) {
-                        Label("Subscriptions", systemImage: "person.2")
-                    }
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings")
+            }
+            library
         }
-        .navigationTitle("You")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(TopiTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: LibraryRoute.self) { route in
             switch route {
             case .history:
@@ -74,22 +54,6 @@ struct LibraryView: View {
                 LikesListView(model: model)
             case .playlists:
                 PlaylistsView()
-            case .saved:
-                SavedListView(onPlayVideo: { video in
-                    playerManager.playNow(video)
-                })
-            case .subscriptions:
-                SubscribedChannelsView()
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    session.isShowingAccountSheet = true
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .accessibilityLabel("Account and settings")
             }
         }
         .task(id: session.state) {
@@ -112,78 +76,232 @@ struct LibraryView: View {
         }
     }
 
-    /// YouTube's "You" header: avatar, display name and handle; tapping it
-    /// opens the account sheet (or sign-in when signed out).
-    private var profileHeader: some View {
-        Button {
-            if session.isSignedIn {
-                session.isShowingAccountSheet = true
-            } else {
-                session.requestSignIn()
-            }
-        } label: {
-            HStack(spacing: 14) {
-                profileAvatar
-                    .frame(width: 56, height: 56)
-                    .clipShape(Circle())
+    private var library: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                accountCard
+                    .padding(.horizontal, TopiTheme.pagePadding)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.account?.name ?? "Guest")
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-
-                    if let handle = session.account?.channelHandle, !handle.isEmpty {
-                        Text(ChannelHandle.display(handle))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else if !session.isSignedIn {
-                        Text("Not signed in")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                LazyVGrid(columns: tileColumns, spacing: 10) {
+                    NavigationLink(value: PlaylistRoute(
+                        playlistId: YouTubeFeeds.watchLaterPlaylistId,
+                        title: "Watch later"
+                    )) {
+                        LibraryTile(title: "Watch later", systemImage: "clock.fill", tint: .orange)
+                    }
+                    NavigationLink(value: LibraryRoute.likes) {
+                        LibraryTile(title: "Liked", systemImage: "hand.thumbsup.fill", tint: TopiTheme.accent)
+                    }
+                    NavigationLink(value: LibraryRoute.playlists) {
+                        LibraryTile(title: "Playlists", systemImage: "music.note.list", tint: .blue)
                     }
                 }
+                .buttonStyle(.plain)
+                .padding(.horizontal, TopiTheme.pagePadding)
 
-                Spacer()
+                carousel(
+                    title: "History",
+                    videos: Array(model.mergedHistory(local: session.localHistory).prefix(15)),
+                    route: .history,
+                    emptyMessage: "Videos you watch will show up here."
+                ) { video in
+                    playerManager.playNow(video)
+                }
 
-                if !session.isSignedIn {
-                    Text("Sign In")
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.accentColor, in: Capsule())
-                        .foregroundStyle(.white)
+                if session.isSignedIn {
+                    carousel(
+                        title: "Liked videos",
+                        videos: Array(model.likedVideos.prefix(15)),
+                        route: .likes,
+                        emptyMessage: model.isLoadingLikes ? nil : "Videos you like will show up here."
+                    ) { video in
+                        playerManager.playNow(video)
+                    }
                 }
             }
-            .contentShape(Rectangle())
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
-        .buttonStyle(.plain)
+        .scrollIndicators(.hidden)
+        .refreshable {
+            guard session.isSignedIn else { return }
+            async let h: () = model.refreshHistory(using: session)
+            async let l: () = model.refreshLikes(using: session)
+            _ = await (h, l)
+        }
+    }
+
+    /// The account, like Trop's: picture and name, with Logout on the
+    /// right (Login when signed out). The card itself doesn't open anything.
+    private var accountCard: some View {
+        HStack(spacing: 14) {
+            AvatarView(urlString: session.account?.thumbnailUrl, size: 48)
+
+            Text(session.isSignedIn ? (session.account?.name ?? "YouTube") : "Guest")
+                .font(.headline)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if session.isSignedIn {
+                Button {
+                    isConfirmingSignOut = true
+                } label: {
+                    if isSigningOut {
+                        ProgressView()
+                    } else {
+                        Text("Logout")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(TopiTheme.accent)
+                .disabled(isSigningOut)
+            } else {
+                Button("Login") {
+                    session.requestSignIn()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(TopiTheme.accent)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TopiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .confirmationDialog(
+            "Sign out of YouTube?",
+            isPresented: $isConfirmingSignOut,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) {
+                Task {
+                    isSigningOut = true
+                    await session.signOut()
+                    isSigningOut = false
+                }
+            }
+        } message: {
+            Text("Your local watch history stays on this device.")
+        }
     }
 
     @ViewBuilder
-    private var profileAvatar: some View {
-        if let thumbnailUrl = session.account?.thumbnailUrl,
-           let url = URL(string: thumbnailUrl) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    profileAvatarFallback
+    private func carousel(
+        title: String,
+        videos: [YouTubeVideo],
+        route: LibraryRoute,
+        emptyMessage: String?,
+        onPlay: @escaping (YouTubeVideo) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.topiSection)
+                Spacer()
+                NavigationLink(value: route) {
+                    Text("See all")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(TopiTheme.textSecondary)
                 }
+                .buttonStyle(.plain)
             }
-        } else {
-            profileAvatarFallback
+            .padding(.horizontal, TopiTheme.pagePadding)
+
+            if videos.isEmpty {
+                if let emptyMessage {
+                    Text(emptyMessage)
+                        .font(.topiMeta)
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .padding(.horizontal, TopiTheme.pagePadding)
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(videos, id: \.videoId) { video in
+                            Button {
+                                onPlay(video)
+                            } label: {
+                                CarouselVideoCard(video: video)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, TopiTheme.pagePadding)
+                }
+                .scrollIndicators(.hidden)
+            }
         }
     }
+}
 
-    private var profileAvatarFallback: some View {
-        Circle()
-            .fill(TopiTheme.chip)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.title2)
-                    .foregroundStyle(TopiTheme.textSecondary)
+/// A big tap target for one of the library's lists.
+private struct LibraryTile: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(TopiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// A video in a sideways row: thumbnail, then title and channel under it.
+struct CarouselVideoCard: View {
+    let video: YouTubeVideo
+    var width: CGFloat = 168
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            YouTubeVideoThumbnail(
+                url: video.thumbnailURL.flatMap(URL.init(string:)),
+                placeholder: "play.rectangle"
+            )
+            .frame(width: width, height: width * 9 / 16)
+            .overlay(alignment: .bottom) {
+                if !video.isLive {
+                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                }
             }
+            .clipShape(RoundedRectangle(cornerRadius: TopiTheme.smallThumbRadius, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                if let badge = video.badgeText {
+                    DurationBadge(text: badge, isLive: video.isLive)
+                        .padding(5)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(video.title.isEmpty ? "Untitled video" : video.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let channel = video.channelTitle, !channel.isEmpty {
+                    Text(channel)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -207,11 +325,7 @@ struct HistoryListView: View {
                     Button("Try Again") {
                         Task { await model.refreshHistory(using: session) }
                     }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
+                    .buttonStyle(.topiProminent)
                 }
             } else if items.isEmpty {
                 ContentUnavailableView {
@@ -225,16 +339,12 @@ struct HistoryListView: View {
                         Button("Sign In") {
                             session.requestSignIn()
                         }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                        .foregroundStyle(.white)
+                        .buttonStyle(.topiProminent)
                     }
                 }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 20) {
+                    LazyVStack(spacing: TopiTheme.feedSpacing) {
                         if !session.isSignedIn {
                             HStack {
                                 Text("Showing local watch history")
@@ -285,42 +395,6 @@ struct HistoryListView: View {
     }
 }
 
-struct SavedListView: View {
-    @Environment(YouTubeAccountSession.self) private var session
-    @Environment(TopiPlayerManager.self) private var playerManager
-    let onPlayVideo: (YouTubeVideo) -> Void
-
-    var body: some View {
-        Group {
-            if session.savedVideos.isEmpty {
-                ContentUnavailableView {
-                    Label("No saved videos", systemImage: "bookmark")
-                } description: {
-                    Text("Tap the bookmark icon on a video to save it here.")
-                }
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 20) {
-                        ForEach(session.savedVideos, id: \.videoId) { video in
-                            VideoRowView(video: video) {
-                                onPlayVideo(video)
-                            }
-                            .contextMenu {
-                                Button("Remove", systemImage: "bookmark.slash", role: .destructive) {
-                                    session.toggleSave(for: video)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-            }
-        }
-        .navigationTitle("Saved Videos")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 struct LikesListView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
@@ -328,85 +402,62 @@ struct LikesListView: View {
 
     var body: some View {
         Group {
-            if !session.isSignedIn {
-                ContentUnavailableView {
-                    Label("Sign in for Liked Videos", systemImage: "hand.thumbsup.fill")
-                } description: {
-                    Text("Sign in with your YouTube account to view and manage your liked videos.")
-                } actions: {
-                    Button("Sign In") {
-                        session.requestSignIn()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
-                }
-            } else if model.isLoadingLikes && model.likedVideos.isEmpty {
-                ProgressView("Loading liked videos…")
-                    .frame(maxHeight: .infinity)
-            } else if let error = model.likesError, model.likedVideos.isEmpty {
-                ContentUnavailableView {
-                    Label("Couldn’t load liked videos", systemImage: "hand.thumbsup")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Try Again") {
-                        Task { await model.refreshLikes(using: session) }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
-                }
-            } else if model.likedVideos.isEmpty {
-                ContentUnavailableView(
-                    "No liked videos",
+            if session.isSignedIn, !model.likedVideos.isEmpty {
+                PlaylistPage(
+                    title: "Liked videos",
                     systemImage: "hand.thumbsup",
-                    description: Text("Videos you like will appear here.")
+                    videos: model.likedVideos,
+                    totalCount: model.likesTotalCount,
+                    hasMore: model.likesContinuation != nil,
+                    isLoadingMore: model.isLoadingMoreLikes,
+                    onPlay: playLikes(from:shuffled:),
+                    onReachEnd: { Task { await model.loadMoreLikes(using: session) } },
+                    onRefresh: { await model.refreshLikes(using: session) }
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 20) {
-                        PlaylistPlayButtons {
-                            playLikes(from: 0)
-                        } onShuffle: {
-                            playLikes(from: 0, shuffled: true)
-                        }
-
-                        ForEach(Array(model.likedVideos.enumerated()), id: \.element.videoId) { index, video in
-                            VideoRowView(video: video) {
-                                playLikes(from: index)
-                            }
-                            .onAppear {
-                                if video.videoId == model.likedVideos.last?.videoId {
-                                    Task { await model.loadMoreLikes(using: session) }
-                                }
-                            }
-                        }
-
-                        if model.isLoadingMoreLikes {
-                            ProgressView()
-                                .padding(.vertical, 12)
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-                .refreshable {
-                    await model.refreshLikes(using: session)
-                }
+                emptyState
+                    .background(TopiTheme.background.ignoresSafeArea())
+                    .navigationTitle("Liked videos")
             }
         }
-        .navigationTitle("Liked Videos")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            // Opening this before the You tab's load finished cancels that
-            // load; fetch here so the list isn't left empty.
+            // Opening this before the Library tab's load finished cancels
+            // that load; fetch here so the list isn't left empty.
             if model.likedVideos.isEmpty, model.likesError == nil {
                 await model.refreshLikes(using: session)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if !session.isSignedIn {
+            TopiMessageView(
+                title: "Sign in for Liked Videos",
+                systemImage: "hand.thumbsup.fill",
+                message: "Sign in with your YouTube account to view and manage your liked videos.",
+                actionTitle: "Sign In"
+            ) {
+                session.requestSignIn()
+            }
+        } else if model.isLoadingLikes {
+            TopiLoadingView()
+        } else if let error = model.likesError {
+            TopiMessageView(
+                title: "Couldn’t load liked videos",
+                systemImage: "hand.thumbsup",
+                message: error,
+                actionTitle: "Try Again"
+            ) {
+                Task { await model.refreshLikes(using: session) }
+            }
+        } else {
+            TopiMessageView(
+                title: "No liked videos",
+                systemImage: "hand.thumbsup",
+                message: "Videos you like will appear here."
+            )
         }
     }
 

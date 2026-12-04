@@ -12,6 +12,9 @@ import SwiftyTube
 /// be dragged anywhere on screen. Tap the video to expand, use the close
 /// button to dismiss.
 struct FloatingMiniPlayer: View {
+    /// Hidden over Shorts. It stays put rather than leaving, so it comes
+    /// back exactly as it was: same spot, last frame still up.
+    var isHidden = false
     let onExpand: () -> Void
 
     @Environment(TopiPlayerManager.self) private var playerManager
@@ -20,10 +23,10 @@ struct FloatingMiniPlayer: View {
     @State private var dragOrigin: CGPoint?
 
     private static let cardWidth: CGFloat = 208
-    /// Approximate tab bar height including its top section; used to keep the
-    /// mini player fully above the navigation bar no matter where it's
-    /// dragged. Sized generously so the card never overlaps the bar.
-    private static let tabBarHeight: CGFloat = 65
+    /// Space the floating tab bar takes up from the screen's bottom edge;
+    /// keeps the mini player fully above it no matter where it's dragged.
+    /// Sized generously so the card never overlaps the bar.
+    private static let tabBarHeight: CGFloat = 84
     private var cardHeight: CGFloat { Self.cardWidth * 9 / 16 }
     private var cardSize: CGSize { CGSize(width: Self.cardWidth, height: cardHeight) }
 
@@ -31,7 +34,7 @@ struct FloatingMiniPlayer: View {
         GeometryReader { geo in
             if let video = playerManager.currentVideo {
                 let resolvedCenter = center ?? defaultCenter(in: geo)
-                MiniPlayerCard(video: video, onExpand: onExpand)
+                MiniPlayerCard(video: video, rendersVideo: !isHidden, onExpand: onExpand)
                     .frame(width: cardSize.width, height: cardSize.height)
                     .position(clamped(resolvedCenter, in: geo))
                     .gesture(
@@ -55,6 +58,11 @@ struct FloatingMiniPlayer: View {
             }
         }
         .ignoresSafeArea()
+        .opacity(isHidden ? 0 : 1)
+        .allowsHitTesting(!isHidden)
+        .accessibilityHidden(isHidden)
+        // Straight in and out, as if it had been there all along.
+        .transaction(value: isHidden) { $0.animation = nil }
     }
 
     /// Starts centered horizontally, just above the tab bar.
@@ -83,6 +91,7 @@ struct FloatingMiniPlayer: View {
 
 private struct MiniPlayerCard: View {
     let video: YouTubeVideo
+    let rendersVideo: Bool
     let onExpand: () -> Void
 
     @Environment(TopiPlayerManager.self) private var playerManager
@@ -95,7 +104,7 @@ private struct MiniPlayerCard: View {
                     Color.black
 
                     if playerManager.streamTarget != nil {
-                        MiniMpvPlayerView(controller: playerManager.player)
+                        MiniMpvPlayerView(controller: playerManager.player, isRendering: rendersVideo)
                         HandoffVideoView(handoff: playerManager.handoff)
                         HandoffPlaceholder(handoff: playerManager.handoff)
                     } else {
@@ -178,7 +187,7 @@ private struct MiniPlayerCard: View {
                 Rectangle()
                     .fill(.white.opacity(0.3))
                 Rectangle()
-                    .fill(TopiTheme.link)
+                    .fill(TopiTheme.accent)
                     .frame(width: geo.size.width * progressFraction)
             }
         }

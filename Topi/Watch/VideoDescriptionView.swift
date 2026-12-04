@@ -117,7 +117,7 @@ enum DescriptionLinks {
     }
 
     /// `t=65`, `t=65s` or `t=1m5s` → 65.
-    private static func seconds(fromTimeParameter value: String) -> Int? {
+    nonisolated private static func seconds(fromTimeParameter value: String) -> Int? {
         if let plain = Int(value) { return plain }
         var total = 0
         var number = ""
@@ -158,58 +158,5 @@ struct VideoDescriptionText: View {
                     return .handled
                 }
             })
-    }
-}
-
-/// Collapsed description box on the watch page; tapping it opens the full
-/// description sheet.
-struct VideoDescriptionPreview: View {
-    let details: YouTubeVideoDetails
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: 4) {
-                if let headline {
-                    Text(headline)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                }
-                if !details.description.isEmpty {
-                    Text(details.description)
-                        .font(.system(size: 13))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                Text("more")
-                    .font(.system(size: 13, weight: .semibold))
-            }
-            .foregroundStyle(Color.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Description")
-        .accessibilityHint("Shows the full description")
-    }
-
-    private var headline: AttributedString? {
-        var parts: [AttributedString] = []
-        if let date = details.dateText, !date.isEmpty {
-            parts.append(AttributedString(date))
-        }
-        if !details.hashtags.isEmpty {
-            var tags = AttributedString(details.hashtags.joined(separator: " "))
-            tags.foregroundColor = TopiTheme.link
-            parts.append(tags)
-        }
-        guard var line = parts.first else { return nil }
-        for part in parts.dropFirst() {
-            line += AttributedString("  ")
-            line += part
-        }
-        return line
     }
 }

@@ -53,7 +53,6 @@ final class YouTubeAccountSession {
     private(set) var likedVideoIds: Set<String> = []
     private(set) var dislikedVideoIds: Set<String> = []
     private(set) var localHistory: [YouTubeVideo] = []
-    private(set) var savedVideos: [YouTubeVideo] = []
     private(set) var channelSubscriptions: [String: ChannelSubscriptionInfo] = [:]
     private(set) var channelNotificationPreferences: [String: YouTubeNotificationPreference] = [:]
     /// Videos marked "Not interested" this session, with the feedback that
@@ -67,7 +66,6 @@ final class YouTubeAccountSession {
     let client: InnerTubeClient
     private let store: YouTubeAuthStore
     private let historyDefaultsKey = "topi.watchHistory.v1"
-    private let savedVideosDefaultsKey = "topi.savedVideos.v1"
     private static let subscribedChannelsDefaultsKey = "topi.subscribedChannels.v1"
     private static let notificationPrefsDefaultsKey = "topi.notificationPrefs.v1"
     private let maxLocalHistoryCount = 200
@@ -83,7 +81,6 @@ final class YouTubeAccountSession {
         self.client = client
         self.store = store
         self.localHistory = Self.loadPersistedHistory(key: historyDefaultsKey)
-        self.savedVideos = Self.loadPersistedHistory(key: savedVideosDefaultsKey)
         if let stored = UserDefaults.standard.dictionary(forKey: Self.subscribedChannelsDefaultsKey) {
             self.channelSubscriptions = stored.compactMapValues { value in
                 guard let dict = value as? [String: Any] else { return nil }
@@ -247,13 +244,6 @@ final class YouTubeAccountSession {
     func isSubscribed(_ channelId: String?) -> Bool {
         guard isSignedIn, let channelId, !channelId.isEmpty else { return false }
         return channelSubscriptions[channelId] != nil
-    }
-
-    /// Channels for the subscriptions screen, sorted by display title.
-    var subscribedChannelsList: [(id: String, info: ChannelSubscriptionInfo)] {
-        channelSubscriptions
-            .map { (id: $0.key, info: $0.value) }
-            .sorted { ($0.info.title ?? $0.id) < ($1.info.title ?? $1.id) }
     }
 
     /// Marks channels seen in the subscriptions feed as subscribed, so the
@@ -592,11 +582,6 @@ final class YouTubeAccountSession {
         UserDefaults.standard.set(data, forKey: historyDefaultsKey)
     }
 
-    private func persistSavedVideos() {
-        guard let data = try? JSONEncoder().encode(savedVideos) else { return }
-        UserDefaults.standard.set(data, forKey: savedVideosDefaultsKey)
-    }
-
     private func persistSubscribedChannels() {
         let raw = channelSubscriptions.mapValues { info in
             [
@@ -778,22 +763,5 @@ extension YouTubeAccountSession {
     func clearLocalHistory() {
         localHistory.removeAll()
         UserDefaults.standard.removeObject(forKey: historyDefaultsKey)
-    }
-
-    // MARK: - Saved Videos (local)
-
-    func isSaved(_ videoId: String) -> Bool {
-        savedVideos.contains { $0.videoId == videoId }
-    }
-
-    func toggleSave(for video: YouTubeVideo) {
-        if let index = savedVideos.firstIndex(where: { $0.videoId == video.videoId }) {
-            savedVideos.remove(at: index)
-        } else {
-            var video = video
-            video.notInterested = nil
-            savedVideos.insert(video, at: 0)
-        }
-        persistSavedVideos()
     }
 }

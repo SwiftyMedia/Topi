@@ -9,13 +9,16 @@ import SwiftUI
 import SwiftyTube
 
 /// YouTube-style scrubber for the full player: elapsed / total time (plus
-/// the current chapter) above a red progress track with chapter gaps.
+/// the current chapter) above a red progress track with chapter gaps, with
+/// room for buttons at the end of the time row.
 /// Dragging previews the position and seeks once on release.
-struct PlayerSeekBar: View {
+struct PlayerSeekBar<Accessory: View>: View {
     let player: MpvPlayerController
     let chapters: [YouTubeChapter]
     /// Seeks the player; called once when a drag ends.
     let onSeek: (Double) -> Void
+    /// Buttons at the trailing end of the time row.
+    @ViewBuilder var accessory: Accessory
 
     /// Drag position as a 0...1 fraction while the finger is down, and for a
     /// moment after release so the thumb doesn't snap back before mpv
@@ -24,11 +27,11 @@ struct PlayerSeekBar: View {
     @State private var isDragging = false
     @State private var releaseGeneration = 0
 
-    private static let trackHeight: CGFloat = 3
-    private static let activeTrackHeight: CGFloat = 5
-    private static let thumbSize: CGFloat = 12
-    private static let activeThumbSize: CGFloat = 18
-    private static let chapterGap: CGFloat = 2
+    private static var trackHeight: CGFloat { 3 }
+    private static var activeTrackHeight: CGFloat { 5 }
+    private static var thumbSize: CGFloat { 12 }
+    private static var activeThumbSize: CGFloat { 18 }
+    private static var chapterGap: CGFloat { 2 }
 
     private var duration: Double {
         player.durationSeconds.isFinite ? max(player.durationSeconds, 0) : 0
@@ -45,11 +48,19 @@ struct PlayerSeekBar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            timeRow
-            track
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                timeRow
+                Spacer(minLength: 8)
+                accessory
+            }
+            seekTrack
         }
-        .accessibilityElement(children: .ignore)
+    }
+
+    private var seekTrack: some View {
+        track
+            .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
         .accessibilityValue(
             "\(DurationFormat.playbackTime(displayedSeconds)) of \(DurationFormat.playbackTime(duration))"
@@ -63,18 +74,24 @@ struct PlayerSeekBar: View {
 
     private var timeRow: some View {
         HStack(spacing: 6) {
-            Text("\(DurationFormat.playbackTime(displayedSeconds)) / \(DurationFormat.playbackTime(duration))")
-                .monospacedDigit()
+            HStack(spacing: 0) {
+                Text(DurationFormat.playbackTime(displayedSeconds))
+                Text(" / \(DurationFormat.playbackTime(duration))")
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .monospacedDigit()
 
             if let chapter = chapter(at: displayedSeconds) {
                 Text("·")
+                    .foregroundStyle(.white.opacity(0.7))
                 Text(chapter.title)
                     .lineLimit(1)
             }
         }
-        .font(.caption.weight(.medium))
+        .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.6), radius: 2)
+        .accessibilityHidden(true)
     }
 
     private var track: some View {
@@ -153,6 +170,12 @@ struct PlayerSeekBar: View {
     private func chapter(at seconds: Double) -> YouTubeChapter? {
         guard !chapters.isEmpty else { return nil }
         return chapters.last { Double($0.startSeconds) <= seconds }
+    }
+}
+
+extension PlayerSeekBar where Accessory == EmptyView {
+    init(player: MpvPlayerController, chapters: [YouTubeChapter], onSeek: @escaping (Double) -> Void) {
+        self.init(player: player, chapters: chapters, onSeek: onSeek) { EmptyView() }
     }
 }
 

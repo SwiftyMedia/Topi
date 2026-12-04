@@ -324,6 +324,12 @@ final class MpvPlayerController {
         setProperty("loop-file", value: enabled ? "inf" : "no")
     }
 
+    /// Crops the picture to fill the view (pinch to zoom) instead of
+    /// letterboxing it.
+    func setZoomToFill(_ fill: Bool) {
+        setProperty("panscan", value: fill ? "1" : "0")
+    }
+
     /// Playback rate. mpv accepts 0.25–3.0 for normal audio/video playback.
     func setSpeed(_ speed: Double) {
         let clamped = min(max(speed, 0.25), 3)
@@ -558,6 +564,9 @@ struct MpvPlayerView: UIViewRepresentable {
 /// optional dedicated render context (used by the floating mini player).
 struct MiniMpvPlayerView: UIViewRepresentable {
     let controller: MpvPlayerController
+    /// Off while the mini player is hidden: the last frame stays up for
+    /// when it shows again.
+    var isRendering = true
 
     func makeCoordinator() -> Coordinator {
         Coordinator(controller: controller)
@@ -570,10 +579,13 @@ struct MiniMpvPlayerView: UIViewRepresentable {
         }
         controller.configure()
         view.renderContextOverride = controller.makeRenderContext()
+        view.isRendering = isRendering
         return view
     }
 
-    func updateUIView(_ view: MpvGLView, context: Context) {}
+    func updateUIView(_ view: MpvGLView, context: Context) {
+        view.isRendering = isRendering
+    }
 
     static func dismantleUIView(_ view: MpvGLView, coordinator: Coordinator) {
         if let renderContext = view.renderContextOverride {
@@ -596,6 +608,10 @@ final class MpvGLView: GLKView, GLKViewDelegate {
     /// When set, frames render through this dedicated mpv render context
     /// instead of the controller's primary one.
     var renderContextOverride: OpaquePointer?
+    /// Pauses drawing; whatever was last drawn stays on screen.
+    var isRendering = true {
+        didSet { displayLink?.isPaused = !isRendering }
+    }
 
     init(controller: MpvPlayerController) {
         self.controller = controller

@@ -76,10 +76,10 @@ struct SearchFilterBar: View {
                 }
             }
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(activeExtras > 0 ? TopiTheme.onChipSelected : .primary)
+            .foregroundStyle(activeExtras > 0 ? Color.white : TopiTheme.accent)
             .padding(.horizontal, 12)
             .frame(height: TopiTheme.chipHeight)
-            .background(activeExtras > 0 ? TopiTheme.chipSelected : TopiTheme.chip,
+            .background(activeExtras > 0 ? TopiTheme.accent : TopiTheme.chip,
                         in: RoundedRectangle(cornerRadius: TopiTheme.chipRadius))
         }
         .accessibilityLabel("Filters")
@@ -105,10 +105,10 @@ struct SearchFilterBar: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(selected ? TopiTheme.onChipSelected : .primary)
+                .foregroundStyle(selected ? Color.white : .primary)
                 .padding(.horizontal, 12)
                 .frame(height: TopiTheme.chipHeight)
-                .background(selected ? TopiTheme.chipSelected : TopiTheme.chip,
+                .background(selected ? TopiTheme.accent : TopiTheme.chip,
                             in: RoundedRectangle(cornerRadius: TopiTheme.chipRadius))
         }
         .buttonStyle(.plain)

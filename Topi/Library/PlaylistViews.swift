@@ -10,61 +10,49 @@ import SwiftUI
 import SwiftyTube
 
 /// The user's playlists (from `FEplaylist_aggregation`), YouTube's
-/// "Playlists" page. Tapping a row opens its videos.
+/// "Playlists" page, as a grid of cards. Tapping one opens its videos.
 struct PlaylistsView: View {
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
     @State private var playlists: [YouTubePlaylist] = []
     @State private var isLoading = false
     @State private var loadError: String?
 
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 2)
+
     var body: some View {
         Group {
             if !session.isSignedIn {
-                ContentUnavailableView {
-                    Label("Sign in for Playlists", systemImage: "play.square.stack")
-                } description: {
-                    Text("Sign in with your YouTube account to see your playlists.")
-                } actions: {
-                    signInButton
+                TopiMessageView(
+                    title: "Sign in for Playlists",
+                    systemImage: "music.note.list",
+                    message: "Sign in with your YouTube account to see your playlists.",
+                    actionTitle: "Sign In"
+                ) {
+                    session.requestSignIn()
                 }
             } else if isLoading && playlists.isEmpty {
-                ProgressView("Loading playlists…")
-                    .frame(maxHeight: .infinity)
+                TopiLoadingView()
             } else if let loadError, playlists.isEmpty {
-                ContentUnavailableView {
-                    Label("Couldn’t load playlists", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(loadError)
-                } actions: {
-                    Button("Try Again") {
-                        Task { await load() }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
+                TopiMessageView(
+                    title: "Couldn’t load playlists",
+                    systemImage: "wifi.exclamationmark",
+                    message: loadError,
+                    actionTitle: "Try Again"
+                ) {
+                    Task { await load() }
                 }
             } else if playlists.isEmpty {
-                ContentUnavailableView {
-                    Label("No playlists", systemImage: "play.square.stack")
-                } description: {
-                    Text("Playlists you create on YouTube will appear here.")
-                }
+                TopiMessageView(
+                    title: "No playlists",
+                    systemImage: "music.note.list",
+                    message: "Playlists you create on YouTube will appear here."
+                )
             } else {
-                List {
-                    ForEach(playlists, id: \.playlistId) { playlist in
-                        NavigationLink(value: PlaylistRoute(
-                            playlistId: playlist.playlistId,
-                            title: playlist.title
-                        )) {
-                            playlistRow(playlist)
-                        }
-                    }
-                }
-                .listStyle(.plain)
+                grid
             }
         }
+        .background(TopiTheme.background.ignoresSafeArea())
         .navigationTitle("Playlists")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.state) {
@@ -76,59 +64,50 @@ struct PlaylistsView: View {
         }
     }
 
-    private var signInButton: some View {
-        Button("Sign In") {
-            session.requestSignIn()
-        }
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-        .foregroundStyle(.white)
-    }
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(playlists.count == 1 ? "1 playlist" : "\(playlists.count) playlists")
+                    .font(.topiMeta)
+                    .foregroundStyle(TopiTheme.textSecondary)
 
-    private func playlistRow(_ playlist: YouTubePlaylist) -> some View {
-        HStack(spacing: 12) {
-            playlistThumbnail(playlist.thumbnailURL)
-                .frame(width: 100, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(2)
-                if let count = playlist.videoCountText, !count.isEmpty {
-                    Text(count)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                LazyVGrid(columns: columns, spacing: 22) {
+                    ForEach(playlists, id: \.playlistId) { playlist in
+                        NavigationLink(value: PlaylistRoute(
+                            playlistId: playlist.playlistId,
+                            title: playlist.title
+                        )) {
+                            PlaylistCard(playlist: playlist)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Play All", systemImage: "play.fill") { play(playlist, shuffled: false) }
+                            Button("Shuffle", systemImage: "shuffle") { play(playlist, shuffled: true) }
+                        }
+                    }
                 }
             }
+            .padding(.horizontal, TopiTheme.pagePadding)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func playlistThumbnail(_ thumbnailURL: String?) -> some View {
-        if let thumbnailURL, let url = URL(string: thumbnailURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    thumbnailPlaceholder
-                }
-            }
-        } else {
-            thumbnailPlaceholder
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await load()
         }
     }
 
-    private var thumbnailPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 8)
-            .fill(.quaternary)
-            .overlay {
-                Image(systemName: "play.square.stack")
-                    .foregroundStyle(.secondary)
+    private func play(_ playlist: YouTubePlaylist, shuffled: Bool) {
+        Task {
+            let started = await playerManager.playPlaylist(
+                id: playlist.playlistId,
+                title: playlist.title,
+                shuffled: shuffled
+            )
+            if !started {
+                ToastCenter.shared.show("This playlist couldn’t be played")
             }
+        }
     }
 
     private func load() async {
@@ -153,6 +132,65 @@ struct PlaylistsView: View {
     }
 }
 
+/// One playlist in the grid: a stacked 16:9 cover with the video count on
+/// it, then the title.
+private struct PlaylistCard: View {
+    let playlist: YouTubePlaylist
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay {
+                    RemoteImage(
+                        url: playlist.thumbnailURL.flatMap(URL.init(string:)),
+                        placeholderSymbol: "music.note.list"
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .bottomTrailing) {
+                    if let count = countNumber {
+                        Label(count, systemImage: "list.bullet")
+                            .font(.topiBadge)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(TopiTheme.badge, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .padding(6)
+                    }
+                }
+                .padding(.top, 6)
+                .background(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(TopiTheme.textSecondary.opacity(0.35))
+                        .frame(height: 12)
+                        .padding(.horizontal, 10)
+                }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.title.isEmpty ? "Untitled playlist" : playlist.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let count = playlist.videoCountText, !count.isEmpty {
+                    Text(count)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// "12" from "12 videos"; nil when there's no number in it.
+    private var countNumber: String? {
+        let digits = playlist.videoCountText?.split(separator: " ").first.map(String.init)
+        guard let digits, digits.rangeOfCharacter(from: .decimalDigits) != nil else { return nil }
+        return digits
+    }
+}
+
 /// Videos inside one playlist — also used for Watch Later (`WL`).
 struct PlaylistVideosView: View {
     let playlistId: String
@@ -164,83 +202,67 @@ struct PlaylistVideosView: View {
 
     var body: some View {
         Group {
-            if !session.isSignedIn {
-                ContentUnavailableView {
-                    Label("Sign in required", systemImage: "person.crop.circle")
-                } description: {
-                    Text("Sign in with your YouTube account to view this playlist.")
-                } actions: {
-                    Button("Sign In") {
-                        session.requestSignIn()
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
-                }
-            } else if model.isLoading && model.videos.isEmpty {
-                ProgressView("Loading playlist…")
-                    .frame(maxHeight: .infinity)
-            } else if let error = model.errorMessage, model.videos.isEmpty {
-                ContentUnavailableView {
-                    Label("Couldn’t load playlist", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Try Again") {
-                        Task { await model.load(playlistId: playlistId, using: session) }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
-                }
-            } else if model.videos.isEmpty {
-                ContentUnavailableView {
-                    Label("Empty playlist", systemImage: "play.square.stack")
-                } description: {
-                    Text("Videos added to this playlist will appear here.")
-                }
+            if session.isSignedIn, !model.videos.isEmpty {
+                PlaylistPage(
+                    title: title,
+                    systemImage: systemImage,
+                    videos: model.videos,
+                    totalCount: model.totalCount,
+                    hasMore: model.continuation != nil,
+                    isLoadingMore: model.isLoadingMore,
+                    onPlay: play(from:shuffled:),
+                    onReachEnd: { Task { await model.loadMore(using: session) } },
+                    onRefresh: { await model.load(playlistId: playlistId, using: session, refresh: true) }
+                )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 20) {
-                        PlaylistPlayButtons {
-                            play(from: 0)
-                        } onShuffle: {
-                            play(from: 0, shuffled: true)
-                        }
-
-                        ForEach(Array(model.videos.enumerated()), id: \.element.videoId) { index, video in
-                            VideoRowView(video: video) {
-                                play(from: index)
-                            }
-                            .onAppear {
-                                if video.videoId == model.videos.last?.videoId {
-                                    Task { await model.loadMore(using: session) }
-                                }
-                            }
-                        }
-
-                        if model.isLoadingMore {
-                            ProgressView()
-                                .padding(.vertical, 12)
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-                .background(TopiTheme.background.ignoresSafeArea())
-                .refreshable {
-                    await model.load(playlistId: playlistId, using: session, refresh: true)
-                }
+                emptyState
+                    .background(TopiTheme.background.ignoresSafeArea())
+                    .navigationTitle(title)
             }
         }
-        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.state) {
             guard session.isSignedIn else { return }
             await model.load(playlistId: playlistId, using: session)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if !session.isSignedIn {
+            TopiMessageView(
+                title: "Sign in required",
+                systemImage: "person.crop.circle",
+                message: "Sign in with your YouTube account to view this playlist.",
+                actionTitle: "Sign In"
+            ) {
+                session.requestSignIn()
+            }
+        } else if let error = model.errorMessage, !model.isLoading {
+            TopiMessageView(
+                title: "Couldn’t load playlist",
+                systemImage: "wifi.exclamationmark",
+                message: error,
+                actionTitle: "Try Again"
+            ) {
+                Task { await model.load(playlistId: playlistId, using: session) }
+            }
+        } else if model.hasLoaded, !model.isLoading {
+            TopiMessageView(
+                title: "Empty playlist",
+                systemImage: systemImage,
+                message: "Videos added to this playlist will appear here."
+            )
+        } else {
+            TopiLoadingView()
+        }
+    }
+
+    private var systemImage: String {
+        switch playlistId {
+        case YouTubeFeeds.watchLaterPlaylistId, "VL" + YouTubeFeeds.watchLaterPlaylistId: "clock"
+        case YouTubeFeeds.likedVideosPlaylistId, "VL" + YouTubeFeeds.likedVideosPlaylistId: "hand.thumbsup"
+        default: "list.bullet"
         }
     }
 
@@ -264,15 +286,18 @@ final class PlaylistModel {
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
     private(set) var errorMessage: String?
+    /// True once a load has finished, so an empty playlist can say so.
+    private(set) var hasLoaded = false
+    /// The playlist's size as YouTube states it ("923 videos").
+    private(set) var totalCount: Int?
 
     /// The next page, handed to the player so playback can go past it.
     private(set) var continuation: String?
     private var loadedPlaylistId: String?
 
     func load(playlistId: String, using session: YouTubeAccountSession, refresh: Bool = false) async {
+        // A refresh keeps the current list on screen until the new one arrives.
         if refresh {
-            videos = []
-            continuation = nil
             loadedPlaylistId = nil
         }
         guard loadedPlaylistId != playlistId || videos.isEmpty, !isLoading else { return }
@@ -289,7 +314,9 @@ final class PlaylistModel {
             if Task.isCancelled { return }
             videos = YouTubeFeedParser.videos(in: json).filter { !$0.isShort }
             continuation = YouTubeFeedParser.continuation(in: json)
+            totalCount = YouTubeFeedParser.playlistVideoCount(in: json)
             loadedPlaylistId = playlistId
+            hasLoaded = true
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             errorMessage = "The playlist couldn’t be loaded."

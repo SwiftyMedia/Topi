@@ -21,9 +21,13 @@ struct PersistentYouTubePlayerView: View {
     @State private var showPlaylistPicker = false
     @State private var liveChat = LiveChatModel()
     @State private var showLiveChat = false
-    @State private var showFullscreenChat = false
+    @State private var fullscreenPanel: FullscreenPanel?
+    /// Fullscreen lock: gestures and controls are off until it's undone.
+    @State private var isLocked = false
     /// The portrait player follows a swipe down before it minimizes.
     @State private var dragOffset: CGFloat = 0
+    /// Height of the page under the video, down to the screen's bottom edge.
+    @State private var belowVideoHeight: CGFloat = 0
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -60,24 +64,43 @@ struct PersistentYouTubePlayerView: View {
 
     private func fullscreenPlayer(video: YouTubeVideo) -> some View {
         HStack(spacing: 0) {
+            // The picture runs edge to edge; the controls keep clear of the
+            // Dynamic Island and the home indicator.
             ZStack {
-                Color.black
-                videoSurface(video: video)
-            }
-            .ignoresSafeArea()
+                ZStack {
+                    Color.black
+                    videoLayers(video: video)
+                }
+                .ignoresSafeArea()
 
-            if showFullscreenChat, playerManager.liveChat != nil {
-                LiveChatSidePanel(model: liveChat) {
-                    withAnimation(.easeInOut(duration: 0.25)) { showFullscreenChat = false }
-                } onSignIn: {
-                    exitFullscreen()
-                    session.requestSignIn()
+                controlsLayer(video: video)
+            }
+
+            if let fullscreenPanel {
+                Group {
+                    switch fullscreenPanel {
+                    case .chat where playerManager.liveChat != nil:
+                        LiveChatSidePanel(model: liveChat) {
+                            closeFullscreenPanel()
+                        } onSignIn: {
+                            exitFullscreen()
+                            session.requestSignIn()
+                        }
+                    case .suggestions:
+                        FullscreenSuggestionsPanel(onClose: closeFullscreenPanel)
+                    default:
+                        EmptyView()
+                    }
                 }
                 .frame(width: 320)
                 .transition(.move(edge: .trailing))
             }
         }
         .background(Color.black.ignoresSafeArea())
+    }
+
+    private func closeFullscreenPanel() {
+        withAnimation(.easeInOut(duration: 0.25)) { fullscreenPanel = nil }
     }
 
     private func exitFullscreen() {
@@ -90,6 +113,9 @@ struct PersistentYouTubePlayerView: View {
         if fullscreen {
             TopiOrientation.setLandscape()
         } else {
+            isLocked = false
+            fullscreenPanel = nil
+            playerManager.setZoomToFill(false)
             TopiOrientation.setPortrait()
         }
     }
@@ -98,30 +124,25 @@ struct PersistentYouTubePlayerView: View {
         VStack(spacing: 0) {
             ZStack {
                 Color.black
-                videoSurface(video: video)
+                videoLayers(video: video)
+                controlsLayer(video: video)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
+            .clipped()
             .background(Color.black.ignoresSafeArea(edges: .top))
 
             List {
                 Section {
                     videoInfoHeader(video: video)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
-                }
-
-                if let details = playerManager.videoDetails {
-                    Section {
-                        VideoDescriptionPreview(details: details) {
-                            showVideoDetails = true
-                        }
-                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
-                    }
+                        .listRowInsets(EdgeInsets(top: 14, leading: 0, bottom: 16, trailing: 0))
+                        .listRowSeparator(.hidden)
                 }
 
                 if !playerManager.chapters.isEmpty {
                     Section {
                         chaptersRow
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 0))
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+                            .listRowSeparator(.hidden)
                     }
                 }
 
@@ -132,7 +153,8 @@ struct PersistentYouTubePlayerView: View {
                 if playerManager.liveChat != nil {
                     Section {
                         LiveChatPreview(model: liveChat) { showLiveChat = true }
-                            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+                            .listRowSeparator(.hidden)
                     }
                 }
 
@@ -142,9 +164,11 @@ struct PersistentYouTubePlayerView: View {
                         CommentsView(
                             video: video,
                             commentsContinuation: playerManager.commentsContinuation,
-                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil
+                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil,
+                            panelHeight: belowVideoHeight
                         )
-                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 12, trailing: 12))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16))
+                        .listRowSeparator(.hidden)
                     }
                 }
 
@@ -158,7 +182,7 @@ struct PersistentYouTubePlayerView: View {
                             VideoRowView(video: related) {
                                 playerManager.playNow(related)
                             }
-                            .listRowInsets(EdgeInsets())
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: TopiTheme.feedSpacing, trailing: 0))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .onAppear {
@@ -181,6 +205,12 @@ struct PersistentYouTubePlayerView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            // Panels like comments open over exactly this area, under the video.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height + proxy.safeAreaInsets.bottom
+            } action: { height in
+                belowVideoHeight = height
+            }
         }
         .background(TopiTheme.background.ignoresSafeArea())
         .offset(y: dragOffset)
@@ -201,13 +231,25 @@ struct PersistentYouTubePlayerView: View {
         }
     }
 
+    /// The picture (mpv, or AVPlayer during picture in picture and AirPlay)
+    /// and the gesture surface over it.
     @ViewBuilder
-    private func videoSurface(video: YouTubeVideo) -> some View {
+    private func videoLayers(video: YouTubeVideo) -> some View {
         ZStack {
+            if playerManager.streamTarget == nil {
+                // The thumbnail holds the space while the stream loads.
+                YouTubeVideoThumbnail(
+                    url: video.thumbnailURL.flatMap(URL.init(string:)),
+                    placeholder: "play.rectangle"
+                )
+                .overlay(Color.black.opacity(0.5))
+                .clipped()
+                .allowsHitTesting(false)
+            }
+
             MpvPlayerView(controller: playerManager.player)
                 .opacity(playerManager.streamTarget != nil ? 1 : 0)
 
-            // AVPlayer's picture, during picture in picture and AirPlay.
             HandoffVideoView(handoff: playerManager.handoff)
             HandoffPlaceholder(handoff: playerManager.handoff)
                 .allowsHitTesting(false)
@@ -220,300 +262,30 @@ struct PersistentYouTubePlayerView: View {
             PlayerGestureSurface(
                 showControls: $showControls,
                 dragOffset: $dragOffset,
+                isLocked: $isLocked,
+                onCollapse: onCollapse,
+                onSetFullscreen: setFullscreen
+            )
+        }
+    }
+
+    private func controlsLayer(video: YouTubeVideo) -> some View {
+        ZStack(alignment: .bottom) {
+            PlayerControlsOverlay(
+                video: video,
+                showControls: $showControls,
+                isLocked: $isLocked,
+                fullscreenPanel: $fullscreenPanel,
                 onCollapse: onCollapse,
                 onSetFullscreen: setFullscreen
             )
 
-            if playerManager.streamTarget != nil {
-                if showControls {
-                    VStack(spacing: 0) {
-                        topBar
-                        Spacer()
-                        if video.isLive {
-                            LiveBadge()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 8)
-                        } else if showsSeekBar(for: video) {
-                            PlayerSeekBar(
-                                player: playerManager.player,
-                                chapters: playerManager.chapters,
-                                onSeek: { playerManager.seek(to: $0) }
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 6)
-                        }
-                        transportBar
-                    }
-                    .background {
-                        // Scrim so the white controls and the seek bar's
-                        // time label stay readable over bright frames.
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black.opacity(0.4), location: 0),
-                                .init(color: .clear, location: 0.3),
-                                .init(color: .clear, location: 0.4),
-                                .init(color: .black.opacity(0.65), location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .allowsHitTesting(false)
-                    }
+            // YouTube's thin progress line while the controls are hidden.
+            if !playerManager.isFullscreen, !(showControls && !isLocked),
+               playerManager.streamTarget != nil, showsSeekBar(for: video) {
+                PlayerProgressLine(player: playerManager.player)
                     .transition(.opacity)
-                } else if showsSeekBar(for: video) {
-                    VStack {
-                        Spacer()
-                        PlayerProgressLine(player: playerManager.player)
-                    }
-                    .transition(.opacity)
-                }
-            } else if playerManager.isLoadingStream {
-                ProgressView("Preparing video…")
-                    .tint(.white)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .top) {
-                        topBar
-                    }
-            } else if let errorMessage = playerManager.streamError {
-                VStack(spacing: 12) {
-                    Image(systemName: "play.slash")
-                        .font(.title)
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.center)
-                    Button("Try Again") {
-                        playerManager.retryCurrent()
-                    }
-                    .buttonStyle(.glassProminent)
-                }
-                .foregroundStyle(.white)
-                .padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .top) {
-                    topBar
-                }
             }
-        }
-    }
-
-    private var topBar: some View {
-        HStack {
-            if !playerManager.isFullscreen {
-                Button {
-                    onCollapse()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(width: 34, height: 34)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-            }
-
-            Spacer()
-
-            AirPlayRoutePicker()
-                .frame(width: 34, height: 34)
-                .glassEffect(.regular, in: .circle)
-                .accessibilityLabel("AirPlay")
-
-            if playerManager.handoff.supportsPictureInPicture {
-                pictureInPictureButton
-            }
-
-            PlayerOptionsMenu()
-
-            Button {
-                if playerManager.isFullscreen {
-                    exitFullscreen()
-                } else {
-                    playerManager.dismissPlayer()
-                }
-            } label: {
-                Image(systemName: playerManager.isFullscreen ? "arrow.down.right.and.arrow.up.left" : "xmark")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 34, height: 34)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-        }
-        .foregroundStyle(.white)
-        .padding(12)
-    }
-
-    private var pictureInPictureButton: some View {
-        let handoff = playerManager.handoff
-        return Button {
-            playerManager.togglePictureInPicture()
-        } label: {
-            Group {
-                if handoff.preparing == .pictureInPicture {
-                    ProgressView()
-                        .tint(.white)
-                } else {
-                    Image(systemName: handoff.isPictureInPictureActive ? "pip.exit" : "pip.enter")
-                }
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(width: 34, height: 34)
-        }
-        .glassEffect(.regular.interactive(), in: .circle)
-        .disabled(!handoff.isPictureInPictureActive && !playerManager.canStartPictureInPicture)
-        .accessibilityLabel(handoff.isPictureInPictureActive ? "Stop picture in picture" : "Picture in picture")
-    }
-
-    private var transportBar: some View {
-        HStack(spacing: 18) {
-            if playerManager.hasPreviousVideo {
-                Button {
-                    playerManager.playPreviousVideo()
-                } label: {
-                    Image(systemName: "backward.end.fill")
-                        .frame(width: 30, height: 30)
-                }
-                .accessibilityLabel("Previous video")
-            }
-
-            Button {
-                playerManager.togglePlayPause()
-            } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 34, height: 34)
-            }
-
-            if playerManager.hasNextVideo {
-                Button {
-                    playerManager.playNextVideo()
-                } label: {
-                    Image(systemName: "forward.end.fill")
-                        .frame(width: 30, height: 30)
-                }
-                .accessibilityLabel("Next video")
-            }
-
-            if case .buffering = playerManager.player.state {
-                ProgressView()
-                    .tint(.white)
-            } else if case .loading = playerManager.player.state {
-                ProgressView()
-                    .tint(.white)
-            }
-
-            if !playerManager.captionTracks.isEmpty {
-                captionsMenu
-            }
-
-            qualityMenu
-
-            if playerManager.currentVideo?.isLive != true {
-                speedMenu
-            }
-
-            if playerManager.isFullscreen, playerManager.liveChat != nil {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.25)) { showFullscreenChat.toggle() }
-                } label: {
-                    Image(systemName: showFullscreenChat
-                          ? "bubble.left.and.bubble.right.fill"
-                          : "bubble.left.and.bubble.right")
-                        .frame(width: 30, height: 30)
-                }
-                .accessibilityLabel(showFullscreenChat ? "Hide chat" : "Show chat")
-            }
-
-            Button {
-                setFullscreen(!playerManager.isFullscreen)
-            } label: {
-                Image(systemName: playerManager.isFullscreen
-                      ? "arrow.down.right.and.arrow.up.left"
-                      : "arrow.up.left.and.arrow.down.right")
-                    .frame(width: 30, height: 30)
-            }
-        }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.bottom, 10)
-    }
-
-    private var captionsMenu: some View {
-        Menu {
-            Button {
-                playerManager.selectCaptionTrack(nil)
-            } label: {
-                if playerManager.selectedCaptionTrack == nil {
-                    Label("Off", systemImage: "checkmark")
-                } else {
-                    Text("Off")
-                }
-            }
-
-            ForEach(playerManager.captionTracks, id: \.self) { track in
-                Button {
-                    playerManager.selectCaptionTrack(track)
-                } label: {
-                    if track == playerManager.selectedCaptionTrack {
-                        Label(captionLabel(track), systemImage: "checkmark")
-                    } else {
-                        Text(captionLabel(track))
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: playerManager.selectedCaptionTrack == nil
-                  ? "captions.bubble"
-                  : "captions.bubble.fill")
-                .frame(width: 30, height: 30)
-        }
-    }
-
-    private func captionLabel(_ track: YouTubeCaptionTrack) -> String {
-        let name = track.name ?? track.languageCode ?? "Captions"
-        return track.isAutoGenerated ? "\(name) (auto)" : name
-    }
-
-    private var qualityMenu: some View {
-        Menu {
-            ForEach(TopiVideoQuality.allCases) { option in
-                Button {
-                    settings.videoQuality = option
-                    playerManager.reloadStreamAtCurrentPosition()
-                } label: {
-                    if settings.videoQuality == option {
-                        Label(option.rawValue, systemImage: "checkmark")
-                    } else {
-                        Text(option.rawValue)
-                    }
-                }
-            }
-        } label: {
-            Text(settings.videoQuality.rawValue)
-                .font(.caption.weight(.semibold))
-                .frame(minWidth: 30, minHeight: 30)
-        }
-    }
-
-    private var speedMenu: some View {
-        Menu {
-            ForEach(TopiPlaybackSpeed.allCases) { option in
-                Button {
-                    settings.playbackSpeed = option.rawValue
-                    playerManager.applyPlaybackSpeed()
-                } label: {
-                    if abs(settings.playbackSpeed - option.rawValue) < 0.01 {
-                        Label(option.label, systemImage: "checkmark")
-                    } else {
-                        Text(option.label)
-                    }
-                }
-            }
-        } label: {
-            Text(TopiPlaybackSpeed.label(for: settings.playbackSpeed))
-                .font(.caption.weight(.semibold))
-                .frame(minWidth: 30, minHeight: 30)
         }
     }
 }
@@ -522,45 +294,48 @@ struct PersistentYouTubePlayerView: View {
 
 extension PersistentYouTubePlayerView {
     private func videoInfoHeader(video: YouTubeVideo) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(video.title.isEmpty ? "Untitled video" : video.title)
-                    .font(.headline)
-                    .lineLimit(2)
+        VStack(alignment: .leading, spacing: 16) {
+            // Title and stats open the full description.
+            Button {
+                showVideoDetails = true
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(video.title.isEmpty ? "Untitled video" : video.title)
+                        .font(.topiWatchTitle)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
 
-                // Stats under the title
-                HStack(spacing: 4) {
-                    Text(metaLine(video: video))
-                        .font(.system(size: 13))
-                        .foregroundStyle(TopiTheme.textSecondary)
-                        .lineLimit(1)
-                    Button {
-                        showVideoDetails = true
-                    } label: {
-                        Text("more...")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(TopiTheme.link)
+                    HStack(spacing: 6) {
+                        Text(metaLine(video: video))
+                            .foregroundStyle(TopiTheme.textSecondary)
+                            .lineLimit(1)
+                        Text("more")
+                            .fontWeight(.semibold)
                     }
-                    .buttonStyle(.plain)
+                    .font(.topiMeta)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
+            .buttonStyle(.plain)
+            .padding(.horizontal, TopiTheme.pagePadding)
 
             channelRow(video: video)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, TopiTheme.pagePadding)
 
-            // The actions get their own row: next to the channel, Subscribed,
-            // the bell and these were wider than the screen.
-            actionIcons(video: video)
-                .padding(.horizontal, 12)
+            WatchActionChips(
+                video: video,
+                likeCountText: playerManager.likeCountText,
+                onSaveToPlaylist: { showPlaylistPicker = true }
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Avatar and name (which open the channel), then the bell and Subscribe.
-    /// The name is what gives way when space runs short.
+    /// Avatar, name and subscriber count (which open the channel), then the
+    /// bell and Subscribe. The name is what gives way when space runs short.
     private func channelRow(video: YouTubeVideo) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button {
                 guard let channelId = video.channelId else { return }
                 router.openChannel(
@@ -568,15 +343,20 @@ extension PersistentYouTubePlayerView {
                     player: playerManager
                 )
             } label: {
-                HStack(spacing: 10) {
-                    channelAvatar(video: video)
-                        .frame(width: 36, height: 36)
-                        .clipShape(Circle())
-                    if let channel = video.channelTitle, !channel.isEmpty {
-                        Text(channel)
-                            .font(.system(size: 15, weight: .semibold))
-                            .lineLimit(1)
+                HStack(spacing: 12) {
+                    AvatarView(urlString: video.channelAvatarURL, size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let channel = video.channelTitle, !channel.isEmpty {
+                            Text(channel)
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        if let subscribers = playerManager.videoDetails?.subscriberCountText, !subscribers.isEmpty {
+                            Text(subscribers)
+                                .font(.system(size: 12))
+                                .foregroundStyle(TopiTheme.textSecondary)
+                        }
                     }
+                    .lineLimit(1)
                 }
                 .contentShape(Rectangle())
             }
@@ -603,22 +383,19 @@ extension PersistentYouTubePlayerView {
                     Button {
                         playerManager.seek(to: Double(chapter.startSeconds))
                     } label: {
-                        Text("\(Self.shortTime(chapter.startSeconds)) \(chapter.title)")
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .foregroundStyle(isActive ? TopiTheme.onChipSelected : Color.primary)
-                            .padding(.horizontal, 12)
-                            .frame(height: TopiTheme.chipHeight)
-                            .background(
-                                isActive ? TopiTheme.chipSelected : TopiTheme.chip,
-                                in: Capsule()
-                            )
+                        HStack(spacing: 6) {
+                            Text(Self.shortTime(chapter.startSeconds))
+                                .monospacedDigit()
+                                .opacity(0.7)
+                            Text(chapter.title)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.topiChip(selected: isActive))
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, TopiTheme.pagePadding)
         }
+        .scrollIndicators(.hidden)
     }
 
     private func isChapterActive(_ chapter: YouTubeChapter, at index: Int) -> Bool {
@@ -639,139 +416,24 @@ extension PersistentYouTubePlayerView {
             : String(format: "%d:%02d", minutes, secs)
     }
 
-    /// Views, likes and age; the channel name is in the channel row below.
+    /// Views and when it was published, with the real date when it's known;
+    /// the channel is in the row below and likes are on the like button.
     private func metaLine(video: YouTubeVideo) -> String {
         var parts: [String] = []
         if let views = video.shortViewCountText ?? video.viewCountText, !views.isEmpty {
             parts.append(views)
         }
-        if let likes = playerManager.likeCountText, !likes.isEmpty {
-            parts.append("\(likes) likes")
-        }
-        if let published = video.publishedTimeText, !published.isEmpty {
+        if let date = playerManager.videoDetails?.dateText, !date.isEmpty {
+            parts.append(date)
+        } else if let published = video.publishedTimeText, !published.isEmpty {
             parts.append(published)
         }
-        return parts.joined(separator: " • ")
-    }
-
-    private func actionIcons(video: YouTubeVideo) -> some View {
-        let isLiked = session.isLiked(video.videoId)
-        let isDisliked = session.isDisliked(video.videoId)
-        let isSaved = session.isSaved(video.videoId)
-        let shareURL = URL(string: "https://www.youtube.com/watch?v=\(video.videoId)")
-
-        return HStack(spacing: 12) {
-            likeDislikeCapsule(isLiked: isLiked, isDisliked: isDisliked, video: video)
-            if let shareURL {
-                ShareLink(item: shareURL) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-            }
-            iconButton(systemName: isSaved ? "bookmark.fill" : "bookmark",
-                       active: isSaved) {
-                TopiHaptics.selection()
-                showPlaylistPicker = true
-            }
-            iconButton(systemName: "ellipsis") {
-                showVideoDetails = true
-            }
-        }
-    }
-
-    /// YouTube's combined like/dislike pill: one capsule, divider, counts.
-    private func likeDislikeCapsule(isLiked: Bool, isDisliked: Bool, video: YouTubeVideo) -> some View {
-        HStack(spacing: 0) {
-            Button {
-                TopiHaptics.selection()
-                Task { await session.toggleLike(for: video) }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.system(size: 17))
-                    if let likes = playerManager.likeCountText, !likes.isEmpty {
-                        Text(likes)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                    }
-                }
-                .foregroundStyle(isLiked ? TopiTheme.link : Color.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Rectangle()
-                .fill(TopiTheme.divider)
-                .frame(width: 1, height: 20)
-
-            Button {
-                TopiHaptics.selection()
-                Task { await session.toggleDislike(for: video) }
-            } label: {
-                Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .font(.system(size: 17))
-                    .foregroundStyle(isDisliked ? TopiTheme.link : Color.primary)
-                    .frame(width: 40, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .background(TopiTheme.chip, in: Capsule())
-    }
-
-    private func iconButton(
-        systemName: String,
-        active: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 20))
-                .foregroundStyle(active ? TopiTheme.link : Color.primary)
-                .frame(width: 30, height: 30)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var isPlaying: Bool {
-        if case .playing = playerManager.player.state { return true }
-        return false
+        return parts.joined(separator: " · ")
     }
 
     /// Live streams have no fixed timeline to scrub.
     private func showsSeekBar(for video: YouTubeVideo) -> Bool {
         !video.isLive && playerManager.player.durationSeconds > 0
-    }
-
-    @ViewBuilder
-    private func channelAvatar(video: YouTubeVideo) -> some View {
-        if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    fallbackAvatar
-                }
-            }
-        } else {
-            fallbackAvatar
-        }
-    }
-
-    private var fallbackAvatar: some View {
-        Circle()
-            .fill(.quaternary)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
     }
 }
 

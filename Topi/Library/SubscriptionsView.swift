@@ -16,10 +16,14 @@ struct SubscriptionsView: View {
 
     var body: some View {
         NavigationStack(path: router.path(for: .subscriptions)) {
-            content
-                .navigationTitle("Subscriptions")
-                .navigationBarTitleDisplayMode(.inline)
-                .appDestinations()
+            VStack(spacing: 0) {
+                TabHeader("Subscriptions") { AccountButton() }
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(TopiTheme.background.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .appDestinations()
         }
         .task(id: session.state) {
             if session.isSignedIn {
@@ -34,72 +38,106 @@ struct SubscriptionsView: View {
     private var content: some View {
         switch session.state {
         case .loading, .signingIn:
-            ProgressView("Loading account…")
+            TopiLoadingView()
         case .signedOut:
-            ContentUnavailableView {
-                Label("Sign in for Subscriptions", systemImage: "bell.fill")
-            } description: {
-                Text("Sign in with your YouTube account to see uploads from channels you follow.")
-            } actions: {
-                Button("Sign In") {
-                    session.requestSignIn()
-                }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                .foregroundStyle(.white)
+            TopiMessageView(
+                title: "Never miss an upload",
+                systemImage: "rectangle.stack.badge.play",
+                message: "Sign in to see the latest from the channels you subscribe to.",
+                actionTitle: "Sign In"
+            ) {
+                session.requestSignIn()
             }
         case .signedIn:
             if model.isLoading && model.videos.isEmpty {
-                ProgressView("Loading subscriptions…")
+                TopiLoadingView()
             } else if let errorMessage = model.errorMessage, model.videos.isEmpty {
-                ContentUnavailableView {
-                    Label("Couldn’t load subscriptions", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(errorMessage)
-                } actions: {
-                    Button("Try Again") {
-                        Task { await model.refresh(using: session) }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                    .foregroundStyle(.white)
+                TopiMessageView(
+                    title: "Couldn’t load subscriptions",
+                    systemImage: "wifi.exclamationmark",
+                    message: errorMessage,
+                    actionTitle: "Try Again"
+                ) {
+                    Task { await model.refresh(using: session) }
                 }
             } else if model.videos.isEmpty {
-                ContentUnavailableView(
-                    "No subscription videos",
+                TopiMessageView(
+                    title: "No new uploads",
                     systemImage: "bell.slash",
-                    description: Text("New uploads from your subscribed channels will appear here.")
+                    message: "New videos from your subscriptions will appear here."
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 20) {
-                        ForEach(model.videos, id: \.videoId) { video in
-                            VideoRowView(video: video) {
-                                playerManager.playNow(video)
-                            }
-                            .onAppear {
-                                if video.videoId == model.videos.last?.videoId {
-                                    Task { await model.loadMore(using: session) }
-                                }
-                            }
-                        }
-
-                        if model.isLoadingMore {
-                            ProgressView()
-                                .padding(.vertical, 12)
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-                .background(TopiTheme.background.ignoresSafeArea())
-                .refreshable {
-                    await model.refresh(using: session)
-                }
+                feed
             }
         }
+    }
+
+    private var feed: some View {
+        ScrollView {
+            LazyVStack(spacing: TopiTheme.feedSpacing) {
+                if !recentChannels.isEmpty {
+                    channelStrip
+                }
+
+                ForEach(model.videos, id: \.videoId) { video in
+                    VideoRowView(video: video) {
+                        playerManager.playNow(video)
+                    }
+                    .onAppear {
+                        if video.videoId == model.videos.last?.videoId {
+                            Task { await model.loadMore(using: session) }
+                        }
+                    }
+                }
+
+                if model.isLoadingMore {
+                    ProgressView()
+                        .padding(.vertical, 12)
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
+        .refreshable {
+            await model.refresh(using: session)
+        }
+    }
+
+    /// Channels with new uploads, newest first; each opens its channel.
+    private var channelStrip: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(recentChannels, id: \.channelId) { channel in
+                    Button {
+                        router.openChannel(channel, player: playerManager)
+                    } label: {
+                        VStack(spacing: 6) {
+                            AvatarView(urlString: channel.avatarURL, size: 60)
+                            Text(channel.title ?? "")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(TopiTheme.textSecondary)
+                                .lineLimit(1)
+                                .frame(width: 68)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, TopiTheme.pagePadding)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var recentChannels: [ChannelRoute] {
+        var seen = Set<String>()
+        var channels: [ChannelRoute] = []
+        for video in model.videos {
+            guard let channelId = video.channelId, !channelId.isEmpty,
+                  seen.insert(channelId).inserted else { continue }
+            channels.append(ChannelRoute(channelId: channelId, title: video.channelTitle, avatarURL: video.channelAvatarURL))
+        }
+        // A row of blank circles says nothing; show it only with pictures.
+        return channels.contains { $0.avatarURL != nil } ? channels : []
     }
 }
