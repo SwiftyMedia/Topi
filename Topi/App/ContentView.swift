@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var selectedTab = AppTab.home
     @State private var session = YouTubeAccountSession()
     @State private var playerManager = TopiPlayerManager()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -30,6 +31,15 @@ struct ContentView: View {
                 SubscriptionsView()
             } label: {
                 Image(systemName: "play.square.stack")
+            }
+
+            Tab(value: AppTab.library) {
+                NavigationStack {
+                    LibraryView()
+                }
+            } label: {
+                Image(systemName: "person.crop.circle")
+                    .accessibilityLabel("You")
             }
 
             Tab(value: AppTab.search) {
@@ -72,6 +82,13 @@ struct ContentView: View {
             playerManager.attach(session: session)
             await session.loadSavedSessionIfNeeded()
         }
+        .onChange(of: scenePhase) { _, phase in
+            // Save cookies YouTube rotated during this session before the
+            // app can be suspended or killed.
+            if phase != .active {
+                Task { await session.persistRotatedAuth() }
+            }
+        }
         .sheet(isPresented: $session.isShowingAccountSheet) {
             AccountSettingsView()
                 .environment(session)
@@ -103,5 +120,6 @@ private enum AppTab: Hashable {
     case home
     case shorts
     case subscriptions
+    case library
     case search
 }

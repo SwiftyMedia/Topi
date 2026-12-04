@@ -69,6 +69,9 @@ final class YouTubeAccountSession {
     private static let notificationPrefsDefaultsKey = "topi.notificationPrefs.v1"
     private let maxLocalHistoryCount = 200
     private var hasLoadedSession = false
+    /// Last auth state written to the Keychain, so unchanged cookies aren't
+    /// rewritten every time the app leaves the foreground.
+    private var lastPersistedAuth: AuthState?
 
     init(
         client: InnerTubeClient = InnerTubeClient(config: .youtube),
@@ -116,17 +119,72 @@ final class YouTubeAccountSession {
     }
 
     func loadSavedSession() async {
-        do {
-            await client.loadState(from: store)
-            guard await client.currentAuth() != .guest else {
-                state = .signedOut
-                return
-            }
-            try await verifyAccount()
-        } catch {
-            await client.updateAuth(.guest)
-            TopiLog.auth.error("Saved YouTube session could not be verified: \(error.localizedDescription, privacy: .public)")
+        await client.loadState(from: store)
+        let saved = await client.currentAuth()
+        guard saved != .guest else {
             state = .signedOut
+            return
+        }
+        lastPersistedAuth = saved
+
+        do {
+            try await verifyAccount()
+            return
+        } catch AccountSessionError.accountNotAvailable {
+            // Cookies are present but the account menu answers as a guest:
+            // the rotating tokens went stale. Google reissues them through a
+            // silent accounts.google.com round trip.
+            TopiLog.auth.notice("Saved YouTube session looks stale; trying a silent token refresh")
+            if await refreshStaleSession(from: saved) { return }
+            // Google didn't accept the session, so it can't be revived.
+            // Forget it so the next launch doesn't retry the slow round trip.
+            try? await store.clear()
+            lastPersistedAuth = nil
+        } catch {
+            // Network and server errors keep the saved session for next time.
+            TopiLog.auth.error("Saved YouTube session could not be verified: \(error.localizedDescription, privacy: .public)")
+        }
+        await client.updateAuth(.guest)
+        state = .signedOut
+    }
+
+    /// Writes the client's current auth to the Keychain. YouTube rotates the
+    /// `__Secure-*PSIDTS`/`PSIDCC` cookies on mutations and the client
+    /// absorbs them in memory; without saving them, the next launch starts
+    /// from stale cookies and the session eventually drops to signed out.
+    func persistRotatedAuth() async {
+        guard isSignedIn else { return }
+        let auth = await client.currentAuth()
+        guard auth != .guest, !auth.cookies.isEmpty, auth != lastPersistedAuth else { return }
+        do {
+            try await store.save(auth)
+            lastPersistedAuth = auth
+        } catch {
+            TopiLog.auth.error("Could not save rotated YouTube cookies: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Runs SwiftyTube's silent token refresh and adopts the reissued cookies
+    /// if they verify. Returns false when a real sign-in is needed.
+    private func refreshStaleSession(from saved: AuthState) async -> Bool {
+        let reissued = await SessionTokenRefresher.shared.refreshRotatedTokens(baseCookies: saved.cookies)
+        guard !reissued.isEmpty,
+              let sapisid = SessionImporter.extractSAPISID(from: reissued) else {
+            return false
+        }
+        var refreshed = saved
+        refreshed.cookies = reissued
+        refreshed.sapisid = sapisid
+        await client.updateAuth(refreshed)
+        do {
+            try await verifyAccount()
+            try await store.save(refreshed)
+            lastPersistedAuth = refreshed
+            TopiLog.auth.notice("Silent YouTube token refresh succeeded")
+            return true
+        } catch {
+            TopiLog.auth.error("Refreshed YouTube session still failed: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -149,10 +207,12 @@ final class YouTubeAccountSession {
         let auth = AuthState(cookies: session.cookies, sapisid: session.sapisid)
         do {
             try await store.save(auth)
+            lastPersistedAuth = auth
             await client.updateAuth(auth)
             try await verifyAccount()
         } catch {
             try? await store.clear()
+            lastPersistedAuth = nil
             await client.updateAuth(.guest)
             state = .signedOut
             TopiLog.auth.error("YouTube login verification failed: \(error.localizedDescription, privacy: .public)")
@@ -165,6 +225,7 @@ final class YouTubeAccountSession {
         } catch {
             TopiLog.auth.error("Could not clear YouTube session: \(error.localizedDescription, privacy: .public)")
         }
+        lastPersistedAuth = nil
         await clearWebCookies()
         await client.updateAuth(.guest)
         likedVideoIds.removeAll()

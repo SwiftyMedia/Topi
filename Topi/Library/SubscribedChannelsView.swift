@@ -79,7 +79,7 @@ struct SubscribedChannelsView: View {
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         if let handle = entry.info.handle, !handle.isEmpty {
-                            Text("@\(handle)")
+                            Text(ChannelHandle.display(handle))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

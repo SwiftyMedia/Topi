@@ -26,6 +26,8 @@ final class TopiPlayerManager {
     private(set) var captionTracks: [YouTubeCaptionTrack] = []
     private(set) var selectedCaptionTrack: YouTubeCaptionTrack?
     private(set) var chapters: [YouTubeChapter] = []
+    /// Description, upload date and subscriber count from the watch page.
+    private(set) var videoDetails: YouTubeVideoDetails?
 
     var isExpanded = false
     var isFullscreen = false
@@ -49,13 +51,17 @@ final class TopiPlayerManager {
 
     // MARK: - Playback
 
-    func playNow(_ video: YouTubeVideo, expand: Bool = true) {
+    /// - Parameter startAt: Start position in seconds (e.g. a timestamp
+    ///   link); overrides the saved resume position.
+    func playNow(_ video: YouTubeVideo, expand: Bool = true, startAt: Double? = nil) {
         saveCurrentProgress()
         currentVideo = video
 
         let savedPosition = progressStore.position(for: video.videoId)
         if video.isLive {
             resumePosition = nil
+        } else if let startAt {
+            resumePosition = startAt > 0 ? startAt : nil
         } else if let savedPosition, savedPosition < 3 {
             progressStore.remove(for: video.videoId)
             resumePosition = nil
@@ -123,6 +129,7 @@ final class TopiPlayerManager {
         captionTracks = []
         selectedCaptionTrack = nil
         chapters = []
+        videoDetails = nil
         resumePosition = nil
         nowPlayingArtwork = nil
         nowPlayingArtworkURL = nil
@@ -194,6 +201,7 @@ final class TopiPlayerManager {
         captionTracks = []
         selectedCaptionTrack = nil
         chapters = []
+        videoDetails = nil
 
         session?.recordWatch(video)
 
@@ -281,6 +289,8 @@ final class TopiPlayerManager {
             likeCountText = watch.video?.likeCountText
             commentsContinuation = watch.commentsContinuation
             chapters = watch.chapters
+            videoDetails = watch.details
+            fillMissingMetadata(from: watch.video, details: watch.details, for: videoId)
             if let isSubscribed = watch.isSubscribed,
                let channelId = watch.video?.channelId ?? video.channelId,
                let session,
@@ -302,6 +312,45 @@ final class TopiPlayerManager {
                 print("❌ [TopiPlayerManager] Watch metadata failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Videos opened from a bare id (e.g. a link in a description) start
+    /// with no title or channel; take those from the watch page.
+    private func fillMissingMetadata(from watchVideo: YouTubeVideo?, details: YouTubeVideoDetails?, for videoId: String) {
+        guard var video = currentVideo, video.videoId == videoId else { return }
+        var changed = false
+        if video.title.isEmpty, let title = watchVideo?.title, !title.isEmpty {
+            video.title = title
+            changed = true
+        }
+        if video.channelTitle == nil, let channelTitle = watchVideo?.channelTitle {
+            video.channelTitle = channelTitle
+            changed = true
+        }
+        if video.channelId == nil, let channelId = watchVideo?.channelId {
+            video.channelId = channelId
+            changed = true
+        }
+        if video.channelAvatarURL == nil, let avatar = watchVideo?.channelAvatarURL {
+            video.channelAvatarURL = avatar
+            changed = true
+        }
+        if video.viewCountText == nil, let views = watchVideo?.viewCountText {
+            video.viewCountText = views
+            changed = true
+        }
+        if video.publishedTimeText == nil, let published = details?.relativeDateText {
+            video.publishedTimeText = published
+            changed = true
+        }
+        if video.thumbnailURL == nil {
+            video.thumbnailURL = ArtworkURLs.fallback(for: videoId)
+            changed = true
+        }
+        guard changed else { return }
+        currentVideo = video
+        updateNowPlaying()
+        loadNowPlayingArtwork(for: video)
     }
 
     private func loadCaptionTracks(for videoId: String) async {

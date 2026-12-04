@@ -66,8 +66,6 @@ final class YouTubePlayerModel {
     private(set) var streamTarget: String?
 
     private let video: YouTubeVideo
-    private let client = InnerTubeClient(config: .youtube)
-    private let store = YouTubeAuthStore()
     private let chain: [FallbackClient]?
 
     /// Chain order that resolves a Short in ~1 `/player` call: the mobile,
@@ -84,7 +82,9 @@ final class YouTubePlayerModel {
         self.chain = chain
     }
 
-    func load(forceRefresh: Bool = false) async {
+    /// Resolves the stream with the app's shared client, so requests carry
+    /// the session's current (rotated) cookies.
+    func load(using client: InnerTubeClient, forceRefresh: Bool = false) async {
         guard !isLoading else { return }
         if forceRefresh {
             await StreamCache.shared.remove(videoId: video.videoId)
@@ -96,7 +96,6 @@ final class YouTubePlayerModel {
         errorMessage = nil
         defer { isLoading = false }
 
-        await client.loadState(from: store)
         for attempt in 1...2 {
             do {
                 streamTarget = try await YouTubeStreamTarget.resolve(
@@ -123,8 +122,8 @@ final class YouTubePlayerModel {
         }
     }
 
-    func retry() async {
-        await load(forceRefresh: true)
+    func retry(using client: InnerTubeClient) async {
+        await load(using: client, forceRefresh: true)
     }
 }
 

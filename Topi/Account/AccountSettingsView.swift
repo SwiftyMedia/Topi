@@ -14,21 +14,14 @@ struct AccountSettingsView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var settings = TopiSettings.shared
-    @State private var libraryModel = LibraryModel()
     @State private var didClearCache = false
+    @State private var showSignOutConfirmation = false
+    @State private var isSigningOut = false
 
     var body: some View {
         NavigationStack {
             List {
                 accountSection
-
-                Section("Library") {
-                    NavigationLink {
-                        LibraryView()
-                    } label: {
-                        Label("You", systemImage: "person.crop.rectangle")
-                    }
-                }
 
                 Section("Playback") {
                     Picker(selection: $settings.videoQuality) {
@@ -87,6 +80,24 @@ struct AccountSettingsView: View {
                     }
                 }
 
+                if session.isSignedIn {
+                    Section {
+                        Button(role: .destructive) {
+                            showSignOutConfirmation = true
+                        } label: {
+                            HStack {
+                                Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                                if isSigningOut {
+                                    Spacer()
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(isSigningOut)
+                    } footer: {
+                        Text("Removes your YouTube session from this device. Local watch history and saved videos are kept.")
+                    }
+                }
             }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
@@ -97,14 +108,19 @@ struct AccountSettingsView: View {
                     }
                 }
             }
-        }
-        .task(id: session.state) {
-            if session.isSignedIn {
-                async let h: () = libraryModel.refreshHistory(using: session)
-                async let l: () = libraryModel.refreshLikes(using: session)
-                _ = await (h, l)
-            } else {
-                libraryModel.clearRemote()
+            .confirmationDialog(
+                "Sign out of YouTube?",
+                isPresented: $showSignOutConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Sign Out", role: .destructive) {
+                    Task {
+                        isSigningOut = true
+                        await session.signOut()
+                        isSigningOut = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
             }
         }
     }

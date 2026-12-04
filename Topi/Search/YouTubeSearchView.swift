@@ -63,6 +63,16 @@ struct YouTubeSearchView: View {
                         VideoRowView(video: video) {
                             playerManager.playNow(video)
                         }
+                        .onAppear {
+                            if video.videoId == model.results.last?.videoId {
+                                Task { await model.loadMore(using: session) }
+                            }
+                        }
+                    }
+
+                    if model.isLoadingMore {
+                        ProgressView()
+                            .padding(.vertical, 12)
                     }
                 }
                 .padding(.vertical, 12)

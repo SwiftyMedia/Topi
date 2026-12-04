@@ -16,6 +16,7 @@ struct YouTubeShortsView: View {
     @State private var selectedIndex: Int?
 
     @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(YouTubeAccountSession.self) private var session
 
     var body: some View {
         NavigationStack {
@@ -30,7 +31,7 @@ struct YouTubeShortsView: View {
                         Text(errorMessage)
                     } actions: {
                         Button("Try Again") {
-                            Task { await model.load() }
+                            Task { await model.load(using: session.client) }
                         }
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(TopiTheme.onChipSelected)
@@ -47,7 +48,7 @@ struct YouTubeShortsView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .task {
-            await model.load()
+            await model.load(using: session.client)
             if selectedIndex == nil, !model.videoIds.isEmpty {
                 selectedIndex = 0
             }
@@ -105,7 +106,7 @@ struct YouTubeShortsView: View {
         }
         .onChange(of: selectedIndex) { _, index in
             if let index, index > model.videoIds.count - 4 {
-                Task { await model.loadMore() }
+                Task { await model.loadMore(using: session.client) }
             }
         }
     }
@@ -233,17 +234,27 @@ private struct ShortsPageView: View {
         // one ahead of it.
         .task(id: preload) {
             guard preload else { return }
-            await streamModel.load()
+            await streamModel.load(using: session.client)
         }
-        .task(id: wantsInfo) {
-            guard wantsInfo, info == nil else { return }
-            info = await model.info(for: videoId)
+        .task(id: [wantsInfo, playing]) {
+            guard wantsInfo else { return }
+            // The reel feed usually embeds title/channel/counts, so show
+            // those right away with no request.
+            if info == nil {
+                info = model.cachedInfo(for: videoId)
+            }
+            // `/next` (avatar + comments token) only for the visible page,
+            // or for the next one when the feed embedded nothing for it.
+            guard info?.isComplete != true, playing || info == nil else { return }
+            if let full = await model.info(for: videoId, using: session.client) {
+                info = full
+            }
         }
         .onChange(of: playing) { _, _ in syncPlayback() }
         .onChange(of: streamModel.streamTarget) { _, _ in syncPlayback() }
         .onChange(of: player.state) { _, state in
             if case .failed = state {
-                Task { await streamModel.retry() }
+                Task { await streamModel.retry(using: session.client) }
             }
         }
         .sheet(isPresented: $showComments) {

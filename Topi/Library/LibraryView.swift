@@ -12,6 +12,7 @@ struct LibraryView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var model = LibraryModel()
+    @State private var loadedForState: YouTubeAccountSession.State?
 
     var body: some View {
         List {
@@ -72,13 +73,32 @@ struct LibraryView: View {
         }
         .navigationTitle("You")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    session.isShowingAccountSheet = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Account and settings")
+            }
+        }
         .task(id: session.state) {
+            // As a tab this view reappears on every tab switch; only refetch
+            // when the account actually changed. Pull to refresh in the lists
+            // still reloads on demand.
+            let state = session.state
+            guard loadedForState != state else { return }
             if session.isSignedIn {
                 async let h: () = model.refreshHistory(using: session)
                 async let l: () = model.refreshLikes(using: session)
                 _ = await (h, l)
             } else {
                 model.clearRemote()
+            }
+            // A tab switch mid-load cancels the task; load again next time.
+            if !Task.isCancelled {
+                loadedForState = state
             }
         }
     }
@@ -104,7 +124,7 @@ struct LibraryView: View {
                         .lineLimit(1)
 
                     if let handle = session.account?.channelHandle, !handle.isEmpty {
-                        Text("@\(handle)")
+                        Text(ChannelHandle.display(handle))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

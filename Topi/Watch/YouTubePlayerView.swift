@@ -66,6 +66,15 @@ struct PersistentYouTubePlayerView: View {
                         .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
                 }
 
+                if let details = playerManager.videoDetails {
+                    Section {
+                        VideoDescriptionPreview(details: details) {
+                            showVideoDetails = true
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
+                    }
+                }
+
                 if !playerManager.chapters.isEmpty {
                     Section {
                         chaptersRow
@@ -131,10 +140,40 @@ struct PersistentYouTubePlayerView: View {
 
             if playerManager.streamTarget != nil {
                 if showControls {
-                    VStack {
+                    VStack(spacing: 0) {
                         topBar
                         Spacer()
+                        if showsSeekBar(for: video) {
+                            PlayerSeekBar(
+                                player: playerManager.player,
+                                chapters: playerManager.chapters,
+                                onSeek: { playerManager.seek(to: $0) }
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 6)
+                        }
                         transportBar
+                    }
+                    .background {
+                        // Scrim so the white controls and the seek bar's
+                        // time label stay readable over bright frames.
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.4), location: 0),
+                                .init(color: .clear, location: 0.3),
+                                .init(color: .clear, location: 0.4),
+                                .init(color: .black.opacity(0.65), location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .allowsHitTesting(false)
+                    }
+                    .transition(.opacity)
+                } else if showsSeekBar(for: video) {
+                    VStack {
+                        Spacer()
+                        PlayerProgressLine(player: playerManager.player)
                     }
                     .transition(.opacity)
                 }
@@ -594,6 +633,11 @@ struct PersistentYouTubePlayerView: View {
         return false
     }
 
+    /// Live streams have no fixed timeline to scrub.
+    private func showsSeekBar(for video: YouTubeVideo) -> Bool {
+        !video.isLive && playerManager.player.durationSeconds > 0
+    }
+
     @ViewBuilder
     private func channelAvatar(video: YouTubeVideo) -> some View {
         if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
@@ -620,10 +664,19 @@ struct PersistentYouTubePlayerView: View {
     }
 }
 
+/// The full description panel: title, channel, stats, the description with
+/// tappable timestamps and links, then technical details and the transcript.
 struct VideoDetailsSheet: View {
     let video: YouTubeVideo
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(\.dismiss) private var dismiss
+    @State private var linkedChannelId: String?
+    @State private var linkedPlaylistId: String?
+
+    private var details: YouTubeVideoDetails? {
+        playerManager.currentVideo?.videoId == video.videoId ? playerManager.videoDetails : nil
+    }
 
     var body: some View {
         NavigationStack {
@@ -645,15 +698,40 @@ struct VideoDetailsSheet: View {
                                         .font(.subheadline)
                                         .fontWeight(.semibold)
                                 }
-                                if let handle = video.channelTitle {
-                                    Text("@\(handle)")
+                                if let subscribers = details?.subscriberCountText, !subscribers.isEmpty {
+                                    Text(subscribers)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                } else if let channelId = video.channelId,
+                                          let handle = session.channelSubscriptions[channelId]?.handle,
+                                          !handle.isEmpty {
+                                    Text(ChannelHandle.display(handle))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
+
+                        factoids
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if let details, !details.description.isEmpty || !details.hashtags.isEmpty {
+                    Section {
+                        if !details.hashtags.isEmpty {
+                            Text(details.hashtags.joined(separator: " "))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(TopiTheme.link)
+                        }
+                        if !details.description.isEmpty {
+                            VideoDescriptionText(
+                                details: details,
+                                currentVideoId: video.videoId,
+                                onAction: handle
+                            )
+                        }
+                    }
                 }
 
                 Section("Details") {
@@ -665,7 +743,7 @@ struct VideoDetailsSheet: View {
                         }
                     }
 
-                    if let published = video.publishedTimeText {
+                    if let published = details?.dateText ?? video.publishedTimeText {
                         HStack {
                             Label("Published", systemImage: "calendar")
                             Spacer()
@@ -717,7 +795,7 @@ struct VideoDetailsSheet: View {
                     }
                 }
             }
-            .navigationTitle("Video Details")
+            .navigationTitle("Description")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -726,6 +804,73 @@ struct VideoDetailsSheet: View {
                     }
                 }
             }
+            .navigationDestination(item: $linkedPlaylistId) { playlistId in
+                PlaylistVideosView(playlistId: playlistId, title: "Playlist")
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { linkedChannelId != nil },
+            set: { if !$0 { linkedChannelId = nil } }
+        )) {
+            if let channelId = linkedChannelId {
+                ChannelView(channelId: channelId, title: nil, avatarURL: nil)
+            }
+        }
+    }
+
+    /// YouTube's three stat tiles: likes, views, upload date.
+    @ViewBuilder
+    private var factoids: some View {
+        let tiles: [(value: String, label: String)] = [
+            playerManager.likeCountText.map { ($0, "Likes") },
+            (video.viewCountText ?? video.shortViewCountText).map { (Self.compactViews($0), "Views") },
+            (details?.dateText ?? details?.relativeDateText).map { ($0, "Uploaded") }
+        ].compactMap { $0 }
+
+        if !tiles.isEmpty {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(tiles, id: \.label) { tile in
+                    VStack(spacing: 2) {
+                        Text(tile.value)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text(tile.label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    /// "3,809,648 views" → "3,809,648" (the tile label already says Views).
+    private static func compactViews(_ text: String) -> String {
+        text.replacingOccurrences(of: " views", with: "")
+            .replacingOccurrences(of: " view", with: "")
+    }
+
+    private func handle(_ action: DescriptionLinkAction) {
+        switch action {
+        case .seek(let seconds):
+            playerManager.seek(to: Double(seconds))
+            dismiss()
+        case .playVideo(let videoId, let startSeconds):
+            playerManager.playNow(
+                YouTubeVideo(videoId: videoId, title: ""),
+                startAt: startSeconds.map(Double.init)
+            )
+            dismiss()
+        case .openChannel(let channelId):
+            linkedChannelId = channelId
+        case .openPlaylist(let playlistId):
+            linkedPlaylistId = playlistId
+        case .openURL:
+            // Handled by the system before reaching here.
+            break
         }
     }
 
