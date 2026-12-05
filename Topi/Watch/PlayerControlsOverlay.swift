@@ -18,7 +18,7 @@ enum FullscreenPanel: Equatable {
 /// - top: minimize (or the title in fullscreen), then AirPlay, picture in
 ///   picture, captions, the settings gear and, in fullscreen, the lock;
 /// - middle: previous, play / pause, next;
-/// - bottom: time and chapter, the quality chip, fullscreen, the seek bar.
+/// - bottom: time and chapter, speed, fullscreen, the seek bar.
 ///
 /// They fade out rather than leave, so a menu opened from them stays open
 /// when they auto-hide.
@@ -322,6 +322,7 @@ struct PlayerControlsOverlay: View {
             PlayerSeekBar(
                 player: playerManager.player,
                 chapters: playerManager.chapters,
+                segments: playerManager.sponsorSegments,
                 onSeek: { seconds in
                     bump()
                     playerManager.seek(to: seconds)
@@ -350,8 +351,6 @@ struct PlayerControlsOverlay: View {
                     .accessibilityLabel("Speed \(TopiPlaybackSpeed.label(for: settings.playbackSpeed))")
             }
 
-            qualityChip
-
             Button {
                 bump()
                 onSetFullscreen(!isFullscreen)
@@ -368,37 +367,6 @@ struct PlayerControlsOverlay: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Fullscreen")
         }
-    }
-
-    /// The current quality, one tap from changing it.
-    private var qualityChip: some View {
-        Menu {
-            Picker("Quality", selection: Binding(
-                get: { settings.videoQuality },
-                set: { quality in
-                    bump()
-                    guard quality != settings.videoQuality else { return }
-                    settings.videoQuality = quality
-                    playerManager.reloadStreamAtCurrentPosition()
-                }
-            )) {
-                ForEach(TopiVideoQuality.allCases.reversed()) { option in
-                    Text(option.rawValue).tag(option)
-                }
-            }
-        } label: {
-            Text(settings.videoQuality.rawValue)
-                .font(.system(size: 12, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .overlay(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1.2))
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel("Quality \(settings.videoQuality.rawValue)")
     }
 
     // MARK: - State

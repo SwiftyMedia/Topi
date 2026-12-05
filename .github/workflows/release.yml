@@ -19,8 +19,8 @@ jobs:
   release:
     name: Build and publish release
     runs-on: macos-26
-    # Topi.xcodeproj links SwiftyTube from ../SwiftyTube, so both repos are
-    # checked out side by side and every command runs inside Topi/.
+    # The repo is checked out into Topi/ and every command runs there.
+    # SwiftyTube comes from its GitHub release via Swift Package Manager.
     defaults:
       run:
         working-directory: Topi
@@ -31,14 +31,6 @@ jobs:
           path: Topi
           # Full history so post-release rebase/push cannot drop earlier bot commits.
           fetch-depth: 0
-
-      - name: Checkout SwiftyTube
-        uses: actions/checkout@v6.0.2
-        with:
-          repository: SwiftyMedia/SwiftyTube
-          path: SwiftyTube
-          # Set a SWIFTYTUBE_TOKEN secret if SwiftyTube is private
-          token: ${{ secrets.SWIFTYTUBE_TOKEN || github.token }}
 
       - name: Calculate release version
         id: version
@@ -135,7 +127,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Topi/build/DerivedDataApp
-          key: topi-dd-${{ runner.os }}-${{ hashFiles('Topi/Topi.xcodeproj/**', 'Topi/**/Package.resolved', 'Topi/Topi/**/*.swift', 'SwiftyTube/Package.swift', 'SwiftyTube/SwiftyTube/**/*.swift') }}
+          key: topi-dd-${{ runner.os }}-${{ hashFiles('Topi/Topi.xcodeproj/**', 'Topi/**/Package.resolved', 'Topi/Topi/**/*.swift') }}
           restore-keys: |
             topi-dd-${{ runner.os }}-
 

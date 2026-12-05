@@ -41,11 +41,6 @@ struct LiveChatPreview: View {
                 HStack(spacing: 6) {
                     Text(model.title)
                         .font(.headline)
-                    if let view = model.selectedViewShortTitle, view != "Live chat" {
-                        Text(view)
-                            .font(.subheadline)
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
                     Spacer()
                     Image(systemName: "chevron.up")
                         .font(.footnote.weight(.semibold))
@@ -122,11 +117,6 @@ struct LiveChatSheet: View {
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !model.viewOptions.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        LiveChatViewMenu(model: model)
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -144,12 +134,8 @@ struct LiveChatSidePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if model.viewOptions.isEmpty {
-                    Text(model.title)
-                        .font(.subheadline.weight(.semibold))
-                } else {
-                    LiveChatViewMenu(model: model)
-                }
+                Text(model.title)
+                    .font(.subheadline.weight(.semibold))
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -170,35 +156,6 @@ struct LiveChatSidePanel: View {
         .foregroundStyle(.primary)
         .background(TopiTheme.background)
         .environment(\.colorScheme, .dark)
-    }
-}
-
-/// "Top chat" / "Live chat" (or their replay versions) picker.
-struct LiveChatViewMenu: View {
-    let model: LiveChatModel
-
-    var body: some View {
-        Menu {
-            ForEach(model.viewOptions, id: \.continuation) { option in
-                Button {
-                    model.switchView(to: option)
-                } label: {
-                    if option.isSelected {
-                        Label(option.title, systemImage: "checkmark")
-                    } else {
-                        Text(option.title)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(model.selectedViewTitle ?? "Chat")
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-            }
-            .font(.subheadline.weight(.medium))
-        }
-        .accessibilityLabel("Chat view: \(model.selectedViewTitle ?? "Chat")")
     }
 }
 
@@ -446,9 +403,7 @@ struct LiveChatRow: View {
             }
             Spacer()
             if let stickerURL, let url = URL(string: stickerURL) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: {
+                CachedImage(url: url, contentMode: .fit) {
                     Color.clear
                 }
                 .frame(width: 56, height: 56)
@@ -548,9 +503,7 @@ private struct ChatAuthorLine: View {
                 .accessibilityLabel("Verified")
         case .member:
             if let imageURL = badge.imageURL, let url = URL(string: imageURL) {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: {
+                CachedImage(url: url, contentMode: .fit) {
                     Color.clear
                 }
                 .frame(width: 14, height: 14)
@@ -605,9 +558,7 @@ struct ChatAvatar: View {
     var body: some View {
         Group {
             if let url, let imageURL = URL(string: url) {
-                AsyncImage(url: imageURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
+                CachedImage(url: imageURL) {
                     Circle().fill(TopiTheme.chip)
                 }
             } else {
@@ -642,8 +593,7 @@ final class ChatEmojiImages {
     private func load(_ url: String) {
         guard requested.insert(url).inserted, let imageURL = URL(string: url) else { return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: imageURL),
-                  let image = UIImage(data: data) else { return }
+            guard let image = await TopiImages.image(for: imageURL) else { return }
             let size = CGSize(width: Self.pointSize, height: Self.pointSize)
             images[url] = UIGraphicsImageRenderer(size: size).image { _ in
                 image.draw(in: CGRect(origin: .zero, size: size))

@@ -546,6 +546,9 @@ private let mpvGetProcAddress: @convention(c) (UnsafeMutableRawPointer?, UnsafeP
 
 struct MpvPlayerView: UIViewRepresentable {
     let controller: MpvPlayerController
+    /// Off while another view shows the video (the portrait player under
+    /// fullscreen): the last frame stays up for when it's back.
+    var isRendering = true
 
     func makeUIView(context: Context) -> MpvGLView {
         let view = MpvGLView(controller: controller)
@@ -554,10 +557,13 @@ struct MpvPlayerView: UIViewRepresentable {
         }
         controller.configure()
         controller.attachRenderContext()
+        view.isRendering = isRendering
         return view
     }
 
-    func updateUIView(_ view: MpvGLView, context: Context) {}
+    func updateUIView(_ view: MpvGLView, context: Context) {
+        view.isRendering = isRendering
+    }
 }
 
 /// A GLKView that renders the controller into its own drawable using an

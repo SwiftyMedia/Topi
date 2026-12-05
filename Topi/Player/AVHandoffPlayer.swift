@@ -204,6 +204,16 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         pictureInPicture?.stopPictureInPicture()
     }
 
+    /// Lets the system open picture in picture by itself as the app goes to
+    /// the background, if AVPlayer is playing then.
+    func setAutomaticPictureInPicture(_ enabled: Bool) {
+        if enabled {
+            pictureInPictureController()?.canStartPictureInPictureAutomaticallyFromInline = true
+        } else {
+            pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = false
+        }
+    }
+
     /// Made on first use: created before the audio session is set up, it
     /// can come out unusable.
     private func pictureInPictureController() -> AVPictureInPictureController? {

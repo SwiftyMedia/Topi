@@ -105,13 +105,16 @@ extension Font {
     static let topiBadge = Font.system(size: 11, weight: .semibold)
 }
 
-/// Light haptic feedback for taps that change state.
+/// Light haptic feedback for taps that change state; silent when haptics
+/// are off in Settings.
 enum TopiHaptics {
     static func selection() {
+        guard TopiSettings.shared.hapticsOn else { return }
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        guard TopiSettings.shared.hapticsOn else { return }
         UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 }

@@ -191,6 +191,9 @@ private struct ShortsPageView: View {
     @State private var info: ShortInfo?
     @State private var loadedTarget: String?
     @State private var showComments = false
+    @State private var settings = TopiSettings.shared
+    /// From Return YouTube Dislike, when it's on.
+    @State private var dislikeCount: Int?
 
     init(videoId: String, model: YouTubeShortsModel, playing: Bool, preload: Bool, wantsInfo: Bool) {
         self.videoId = videoId
@@ -276,6 +279,10 @@ private struct ShortsPageView: View {
             guard preload else { return }
             await streamModel.load(using: session.client)
         }
+        .task(id: settings.returnDislikesOn && (wantsInfo || playing)) {
+            guard settings.returnDislikesOn, wantsInfo || playing, dislikeCount == nil else { return }
+            dislikeCount = await ReturnYouTubeDislike.dislikes(for: videoId)
+        }
         .task(id: [wantsInfo, playing]) {
             guard wantsInfo else { return }
             // The reel feed usually embeds title/channel/counts, so show
@@ -305,12 +312,8 @@ private struct ShortsPageView: View {
 
     private var placeholder: some View {
         ZStack {
-            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/oar2.jpg")) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Color(white: 0.08)
-                }
+            CachedImage(url: URL(string: "https://i.ytimg.com/vi/\(videoId)/oar2.jpg")) {
+                Color(white: 0.08)
             }
             .clipped()
 
@@ -405,12 +408,8 @@ private struct ShortsPageView: View {
     @ViewBuilder
     private var channelAvatar: some View {
         if let avatarURL = info?.video.channelAvatarURL, let url = URL(string: avatarURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    avatarFallback
-                }
+            CachedImage(url: url) {
+                avatarFallback
             }
         } else {
             avatarFallback
@@ -433,19 +432,22 @@ private struct ShortsPageView: View {
         VStack(spacing: 0) {
             railAction(
                 icon: session.isLiked(videoId) ? "hand.thumbsup.fill" : "hand.thumbsup",
-                label: "Like"
+                label: likeLabel,
+                accessibilityLabel: session.isLiked(videoId) ? "Remove like" : "Like"
             ) {
                 Task { await session.toggleLike(for: stubVideo) }
             }
 
             railAction(
                 icon: session.isDisliked(videoId) ? "hand.thumbsdown.fill" : "hand.thumbsdown",
-                label: "Dislike"
+                label: dislikeLabel,
+                accessibilityLabel: session.isDisliked(videoId) ? "Remove dislike" : "Dislike"
             ) {
                 Task { await session.toggleDislike(for: stubVideo) }
             }
 
-            railAction(icon: "bubble.left", label: "Comments") {
+            // The same icon as the fullscreen player's chat button.
+            railAction(icon: "bubble.left.and.bubble.right", label: "Comments") {
                 showComments = true
             }
 
@@ -472,19 +474,45 @@ private struct ShortsPageView: View {
         }
     }
 
-    private func railAction(icon: String, label: String, action: @escaping () -> Void) -> some View {
+    /// The like count, as on the watch page; "Like" when the creator
+    /// hides it.
+    private var likeLabel: String {
+        guard let likes = info?.video.likeCountText, !likes.isEmpty else { return "Like" }
+        return likes
+    }
+
+    /// Return YouTube Dislike's estimate, when it's on.
+    private var dislikeLabel: String {
+        guard settings.returnDislikesOn, let dislikeCount else { return "Dislike" }
+        return ReturnYouTubeDislike.format(dislikeCount)
+    }
+
+    private func railAction(
+        icon: String,
+        label: String,
+        accessibilityLabel: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             railLabel(icon: icon, label: label)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel ?? label)
+        // A count reads as the value: "Like, 2.3K".
+        .accessibilityValue(accessibilityLabel != nil && label.contains(where: \.isNumber) ? label : "")
     }
 
     private func railLabel(icon: String, label: String) -> some View {
         VStack(spacing: 4) {
+            // The fullscreen player's glass circles, a size up for the
+            // rail. Tinted and pinned to dark so they don't turn light
+            // over a bright frame, which would hide the white icons.
             Image(systemName: icon)
-                .font(.system(size: 24))
+                .font(.system(size: 22, weight: .semibold))
                 .frame(width: 48, height: 48)
-                .background(.black.opacity(0.3), in: Circle())
+                .contentShape(Circle())
+                .glassEffect(.regular.tint(.black.opacity(0.65)), in: .circle)
+                .environment(\.colorScheme, .dark)
             if !label.isEmpty {
                 Text(label)
                     .font(.system(size: 12, weight: .medium))

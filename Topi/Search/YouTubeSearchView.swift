@@ -122,13 +122,13 @@ struct YouTubeSearchView: View {
                 }
             }
             .padding(.top, 40)
-        } else if model.options.type == .shorts {
+        } else if model.options.type == .shorts, !TopiSettings.shared.hideShorts {
             shortsGrid
         } else {
-            ForEach(model.entries) { entry in
+            ForEach(visibleEntries) { entry in
                 row(for: entry.item)
                     .onAppear {
-                        if entry.id == model.entries.last?.id {
+                        if entry.id == visibleEntries.last?.id {
                             Task { await model.loadMore(using: session) }
                         }
                     }
@@ -136,6 +136,19 @@ struct YouTubeSearchView: View {
             if model.isLoadingMore {
                 ProgressView()
                     .padding(.vertical, 12)
+            }
+        }
+    }
+
+    /// Results without Shorts when they're hidden in Settings. The last
+    /// result still loads more, so the list keeps going.
+    private var visibleEntries: [YouTubeSearchModel.Entry] {
+        guard TopiSettings.shared.hideShorts else { return model.entries }
+        return model.entries.filter { entry in
+            switch entry.item {
+            case .video(let video): return !video.isShort
+            case .shelf(let shelf): return !shelf.videos.allSatisfy(\.isShort)
+            case .channel, .playlist: return true
             }
         }
     }

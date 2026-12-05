@@ -13,7 +13,8 @@ import UIKit
 
 /// The video's touch surface, modelled on Aniyomi's player:
 /// - tap shows or hides the controls;
-/// - double-tap the left or right side skips 10 seconds, and further taps
+/// - double-tap the left or right side skips (10 seconds unless changed in
+///   Settings), and further taps
 ///   while the skip notice is up keep skipping; double-tap the middle plays
 ///   or pauses;
 /// - press and hold plays at 2×;
@@ -43,7 +44,6 @@ struct PlayerGestureSurface: View {
     @State private var showsUnlock = false
 
     private static let doubleTapInterval: TimeInterval = 0.28
-    private static let skipSeconds = 10
 
     var body: some View {
         GeometryReader { geo in
@@ -228,9 +228,10 @@ struct PlayerGestureSurface: View {
     }
 
     private func skip(_ side: SeekSide) {
-        playerManager.skip(by: Double(side == .forward ? Self.skipSeconds : -Self.skipSeconds))
+        let step = TopiSettings.shared.skipSeconds
+        playerManager.skip(by: Double(side == .forward ? step : -step))
         TopiHaptics.impact(.light)
-        let seconds = seekFeedback?.side == side ? (seekFeedback?.seconds ?? 0) + Self.skipSeconds : Self.skipSeconds
+        let seconds = seekFeedback?.side == side ? (seekFeedback?.seconds ?? 0) + step : step
         withAnimation(.easeOut(duration: 0.15)) {
             seekFeedback = SeekFeedback(side: side, seconds: seconds)
             showControls = false

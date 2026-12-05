@@ -12,7 +12,11 @@ import SwiftyTube
 
 /// Runs a video's chat while `run` is active: polls a live stream's chat,
 /// or plays back a finished stream's chat replay in step with the video.
-/// Keeps the visible messages, the view switch and the send state.
+/// Keeps the visible messages and the send state.
+///
+/// It always shows every message. YouTube opens chat on "Top chat", a
+/// filtered view; as soon as the first page lists the views, this moves to
+/// the full one ("Live chat", or "Live chat replay"), so there's no switch.
 @MainActor
 @Observable
 final class LiveChatModel {
@@ -26,7 +30,8 @@ final class LiveChatModel {
 
     private(set) var status: Status = .idle
     private(set) var messages: [LiveChatMessage] = []
-    private(set) var viewOptions: [LiveChatViewOption] = []
+    /// YouTube's chat views: "Top chat" (filtered) and "Live chat".
+    private var viewOptions: [LiveChatViewOption] = []
     private(set) var input: LiveChatInput?
     private(set) var restrictionMessage: String?
     private(set) var requiresSignIn = false
@@ -42,22 +47,14 @@ final class LiveChatModel {
 
     private var client: InnerTubeClient?
     private var continuation: String?
-    /// Set by `switchView`; the loop picks it up at its next wake.
+    /// Set by `showAllMessages`; the loop picks it up at its next wake.
     private var requestedContinuation: String?
+    /// Moved to the full chat already, so a page that still marks Top chat
+    /// as selected can't start it over again.
+    private var choseFullChat = false
 
     var title: String {
         isReplay ? "Chat replay" : "Live chat"
-    }
-
-    var selectedViewTitle: String? {
-        viewOptions.first(where: \.isSelected)?.title
-    }
-
-    /// "Top chat replay" → "Top chat": the panel title already says replay.
-    var selectedViewShortTitle: String? {
-        selectedViewTitle.map { title in
-            title.hasSuffix(" replay") ? String(title.dropLast(" replay".count)) : title
-        }
     }
 
     /// Runs until cancelled. Run it from `.task(id:)` so leaving the watch
@@ -76,15 +73,6 @@ final class LiveChatModel {
             await runReplay(start: source.continuation, client: client, position: position)
         } else {
             await runLive(start: source.continuation, client: client)
-        }
-    }
-
-    /// Switches between "Top chat" and "Live chat".
-    func switchView(to option: LiveChatViewOption) {
-        guard !option.isSelected else { return }
-        requestedContinuation = option.continuation
-        viewOptions = viewOptions.map {
-            LiveChatViewOption(title: $0.title, continuation: $0.continuation, isSelected: $0 == option)
         }
     }
 
@@ -118,6 +106,7 @@ final class LiveChatModel {
         sendError = nil
         continuation = nil
         requestedContinuation = nil
+        choseFullChat = false
     }
 
     // MARK: - Live chat
@@ -158,6 +147,8 @@ final class LiveChatModel {
             if Task.isCancelled { return }
 
             applyChrome(page)
+            // Opened on "Top chat": start over on the full chat instead.
+            if requestedContinuation != nil { continue }
             continuation = page.continuation
             status = page.continuation == nil ? .ended : .live
 
@@ -255,6 +246,8 @@ final class LiveChatModel {
 
                 if !page.viewOptions.isEmpty {
                     viewOptions = page.viewOptions
+                    showAllMessages()
+                    if requestedContinuation != nil { continue }
                 }
                 nextToken = page.continuation
                 seekToken = page.seekContinuation ?? seekToken
@@ -281,11 +274,26 @@ final class LiveChatModel {
     private func applyChrome(_ page: LiveChatPage) {
         if !page.viewOptions.isEmpty {
             viewOptions = page.viewOptions
+            showAllMessages()
         }
         if page.input != nil || page.restrictionMessage != nil {
             input = page.input
             restrictionMessage = page.restrictionMessage
             requiresSignIn = page.requiresSignIn
+        }
+    }
+
+    /// Moves off "Top chat" to the view with every message. YouTube lists
+    /// Top chat first and the full chat after it; the title is checked first
+    /// in case that order changes.
+    private func showAllMessages() {
+        guard !choseFullChat, viewOptions.count > 1,
+              let all = viewOptions.first(where: { $0.title.hasPrefix("Live chat") }) ?? viewOptions.last,
+              !all.isSelected else { return }
+        choseFullChat = true
+        requestedContinuation = all.continuation
+        viewOptions = viewOptions.map {
+            LiveChatViewOption(title: $0.title, continuation: $0.continuation, isSelected: $0 == all)
         }
     }
 
@@ -354,7 +362,7 @@ final class LiveChatModel {
         }
     }
 
-    /// Sleeps, waking early when the viewer switches chat views.
+    /// Sleeps, waking early when the chat moves to another view.
     private func sleep(seconds: TimeInterval) async {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline, !Task.isCancelled, requestedContinuation == nil {

@@ -19,10 +19,8 @@ struct PersistentYouTubePlayerView: View {
     @State private var showControls = true
     @State private var showVideoDetails = false
     @State private var showPlaylistPicker = false
-    @State private var liveChat = LiveChatModel()
     @State private var showLiveChat = false
-    @State private var fullscreenPanel: FullscreenPanel?
-    /// Fullscreen lock: gestures and controls are off until it's undone.
+    /// Fullscreen has its own; the portrait player is never locked.
     @State private var isLocked = false
     /// The portrait player follows a swipe down before it minimizes.
     @State private var dragOffset: CGFloat = 0
@@ -31,101 +29,54 @@ struct PersistentYouTubePlayerView: View {
 
     var body: some View {
         if let video = playerManager.currentVideo {
-            Group {
-                if playerManager.isFullscreen {
-                    fullscreenPlayer(video: video)
-                } else {
-                    portraitPlayer(video: video)
-                }
-            }
-            .onChange(of: playerManager.player.state) { _, state in
-                if case .failed = state {
-                    playerManager.retryCurrent()
-                }
-            }
-            .task(id: playerManager.liveChat) {
-                // Runs while the expanded player is up, portrait or fullscreen.
-                guard let source = playerManager.liveChat else {
-                    liveChat.reset()
-                    return
-                }
-                await liveChat.run(source: source, client: session.client) {
-                    playerManager.playbackPosition
-                }
-            }
-            .onDisappear {
-                if playerManager.isFullscreen {
-                    playerManager.isFullscreen = false
-                    TopiOrientation.setPortrait()
-                }
-            }
-        }
-    }
-
-    private func fullscreenPlayer(video: YouTubeVideo) -> some View {
-        HStack(spacing: 0) {
-            // The picture runs edge to edge; the controls keep clear of the
-            // Dynamic Island and the home indicator.
-            ZStack {
-                ZStack {
-                    Color.black
-                    videoLayers(video: video)
-                }
-                .ignoresSafeArea()
-
-                controlsLayer(video: video)
-            }
-
-            if let fullscreenPanel {
-                Group {
-                    switch fullscreenPanel {
-                    case .chat where playerManager.liveChat != nil:
-                        LiveChatSidePanel(model: liveChat) {
-                            closeFullscreenPanel()
-                        } onSignIn: {
-                            exitFullscreen()
-                            session.requestSignIn()
-                        }
-                    case .suggestions:
-                        FullscreenSuggestionsPanel(onClose: closeFullscreenPanel)
-                    default:
-                        EmptyView()
+            portraitPlayer(video: video)
+                .onChange(of: playerManager.player.state) { _, state in
+                    if case .failed = state {
+                        playerManager.retryCurrent()
                     }
                 }
-                .frame(width: 320)
-                .transition(.move(edge: .trailing))
-            }
         }
-        .background(Color.black.ignoresSafeArea())
     }
 
-    private func closeFullscreenPanel() {
-        withAnimation(.easeInOut(duration: 0.25)) { fullscreenPanel = nil }
-    }
-
-    private func exitFullscreen() {
-        setFullscreen(false)
-    }
-
+    /// Fullscreen opens as its own landscape screen over the app; see
+    /// `FullscreenPlayerPresenter`. Leaving it is `isFullscreen = false`,
+    /// which takes that screen away.
     private func setFullscreen(_ fullscreen: Bool) {
         guard playerManager.isFullscreen != fullscreen else { return }
         playerManager.isFullscreen = fullscreen
-        if fullscreen {
-            TopiOrientation.setLandscape()
-        } else {
-            isLocked = false
-            fullscreenPanel = nil
-            playerManager.setZoomToFill(false)
-            TopiOrientation.setPortrait()
-        }
+        guard fullscreen else { return }
+        FullscreenPlayerPresenter.present(
+            FullscreenPlayerScreen(liveChat: playerManager.liveChatModel, onCollapse: onCollapse, onSetFullscreen: setFullscreen)
+                .environment(playerManager)
+                .environment(session)
+                .environment(router)
+        )
     }
 
     private func portraitPlayer(video: YouTubeVideo) -> some View {
         VStack(spacing: 0) {
             ZStack {
                 Color.black
-                videoLayers(video: video)
-                controlsLayer(video: video)
+                PlayerVideoLayers(
+                    video: video,
+                    isActive: !playerManager.isFullscreen,
+                    showControls: $showControls,
+                    dragOffset: $dragOffset,
+                    isLocked: $isLocked,
+                    onCollapse: onCollapse,
+                    onSetFullscreen: setFullscreen
+                )
+                // Under fullscreen the controls would take its layout.
+                if !playerManager.isFullscreen {
+                    PlayerControlsLayer(
+                        video: video,
+                        showControls: $showControls,
+                        isLocked: $isLocked,
+                        fullscreenPanel: .constant(nil),
+                        onCollapse: onCollapse,
+                        onSetFullscreen: setFullscreen
+                    )
+                }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipped()
@@ -152,7 +103,7 @@ struct PersistentYouTubePlayerView: View {
 
                 if playerManager.liveChat != nil {
                     Section {
-                        LiveChatPreview(model: liveChat) { showLiveChat = true }
+                        LiveChatPreview(model: playerManager.liveChatModel) { showLiveChat = true }
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
                             .listRowSeparator(.hidden)
                     }
@@ -215,7 +166,7 @@ struct PersistentYouTubePlayerView: View {
         .background(TopiTheme.background.ignoresSafeArea())
         .offset(y: dragOffset)
         .sheet(isPresented: $showLiveChat) {
-            LiveChatSheet(model: liveChat)
+            LiveChatSheet(model: playerManager.liveChatModel)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
@@ -227,64 +178,6 @@ struct PersistentYouTubePlayerView: View {
         .sheet(isPresented: $showPlaylistPicker) {
             if let video = playerManager.currentVideo {
                 PlaylistPickerSheet(video: video)
-            }
-        }
-    }
-
-    /// The picture (mpv, or AVPlayer during picture in picture and AirPlay)
-    /// and the gesture surface over it.
-    @ViewBuilder
-    private func videoLayers(video: YouTubeVideo) -> some View {
-        ZStack {
-            if playerManager.streamTarget == nil {
-                // The thumbnail holds the space while the stream loads.
-                YouTubeVideoThumbnail(
-                    url: video.thumbnailURL.flatMap(URL.init(string:)),
-                    placeholder: "play.rectangle"
-                )
-                .overlay(Color.black.opacity(0.5))
-                .clipped()
-                .allowsHitTesting(false)
-            }
-
-            MpvPlayerView(controller: playerManager.player)
-                .opacity(playerManager.streamTarget != nil ? 1 : 0)
-
-            HandoffVideoView(handoff: playerManager.handoff)
-            HandoffPlaceholder(handoff: playerManager.handoff)
-                .allowsHitTesting(false)
-
-            if playerManager.isAudioOnly, playerManager.streamTarget != nil {
-                AudioOnlyArtwork(video: video)
-                    .allowsHitTesting(false)
-            }
-
-            PlayerGestureSurface(
-                showControls: $showControls,
-                dragOffset: $dragOffset,
-                isLocked: $isLocked,
-                onCollapse: onCollapse,
-                onSetFullscreen: setFullscreen
-            )
-        }
-    }
-
-    private func controlsLayer(video: YouTubeVideo) -> some View {
-        ZStack(alignment: .bottom) {
-            PlayerControlsOverlay(
-                video: video,
-                showControls: $showControls,
-                isLocked: $isLocked,
-                fullscreenPanel: $fullscreenPanel,
-                onCollapse: onCollapse,
-                onSetFullscreen: setFullscreen
-            )
-
-            // YouTube's thin progress line while the controls are hidden.
-            if !playerManager.isFullscreen, !(showControls && !isLocked),
-               playerManager.streamTarget != nil, showsSeekBar(for: video) {
-                PlayerProgressLine(player: playerManager.player)
-                    .transition(.opacity)
             }
         }
     }
@@ -430,27 +323,116 @@ extension PersistentYouTubePlayerView {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+/// The picture (mpv, or AVPlayer during picture in picture and AirPlay)
+/// and the gesture surface over it, for the portrait player and fullscreen.
+struct PlayerVideoLayers: View {
+    let video: YouTubeVideo
+    /// Off for the copy out of sight (the portrait player while fullscreen
+    /// is up, fullscreen as it goes): it stops drawing and lets the other
+    /// copy have the picture in picture view.
+    let isActive: Bool
+    @Binding var showControls: Bool
+    @Binding var dragOffset: CGFloat
+    @Binding var isLocked: Bool
+    let onCollapse: () -> Void
+    let onSetFullscreen: (Bool) -> Void
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        ZStack {
+            if playerManager.streamTarget == nil {
+                // The thumbnail holds the space while the stream loads.
+                YouTubeVideoThumbnail(
+                    url: video.thumbnailURL.flatMap(URL.init(string:)),
+                    placeholder: "play.rectangle"
+                )
+                .overlay(Color.black.opacity(0.5))
+                .clipped()
+                .allowsHitTesting(false)
+            }
+
+            MpvPlayerView(controller: playerManager.player, isRendering: isActive)
+                .opacity(playerManager.streamTarget != nil ? 1 : 0)
+
+            // One AVPlayer view, so it lives in one copy at a time.
+            if isActive {
+                HandoffVideoView(handoff: playerManager.handoff)
+            }
+            HandoffPlaceholder(handoff: playerManager.handoff)
+                .allowsHitTesting(false)
+
+            if playerManager.isAudioOnly, playerManager.streamTarget != nil {
+                AudioOnlyArtwork(video: video)
+                    .allowsHitTesting(false)
+            }
+
+            PlayerGestureSurface(
+                showControls: $showControls,
+                dragOffset: $dragOffset,
+                isLocked: $isLocked,
+                onCollapse: onCollapse,
+                onSetFullscreen: onSetFullscreen
+            )
+        }
+    }
+}
+
+/// The controls over the video, and YouTube's thin progress line while
+/// they're hidden.
+struct PlayerControlsLayer: View {
+    let video: YouTubeVideo
+    @Binding var showControls: Bool
+    @Binding var isLocked: Bool
+    @Binding var fullscreenPanel: FullscreenPanel?
+    let onCollapse: () -> Void
+    let onSetFullscreen: (Bool) -> Void
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            PlayerControlsOverlay(
+                video: video,
+                showControls: $showControls,
+                isLocked: $isLocked,
+                fullscreenPanel: $fullscreenPanel,
+                onCollapse: onCollapse,
+                onSetFullscreen: onSetFullscreen
+            )
+
+            if !playerManager.isFullscreen, !(showControls && !isLocked),
+               playerManager.streamTarget != nil, showsSeekBar {
+                PlayerProgressLine(player: playerManager.player)
+                    .transition(.opacity)
+            }
+        }
+    }
 
     /// Live streams have no fixed timeline to scrub.
-    private func showsSeekBar(for video: YouTubeVideo) -> Bool {
+    private var showsSeekBar: Bool {
         !video.isLive && playerManager.player.durationSeconds > 0
     }
 }
 
 @MainActor
 enum TopiOrientation {
-    static func setLandscape() {
-        set(.landscapeRight)
+    /// What the app allows, read by the app delegate: portrait on iPhone,
+    /// so the app comes back upright from fullscreen however the phone is
+    /// held, and landscape too while the fullscreen screen is up.
+    static var supported: UIInterfaceOrientationMask = normal
+
+    static var normal: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
     }
 
+    /// Turns an iPad upright (Shorts); an iPhone is upright already.
     static func setPortrait() {
-        set(.portrait)
-    }
-
-    private static func set(_ mask: UIInterfaceOrientationMask) {
         guard let windowScene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first else { return }
-        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
     }
 }

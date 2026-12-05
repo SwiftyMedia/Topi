@@ -215,18 +215,14 @@ struct VideoDetailsSheet: View {
     @ViewBuilder
     private func channelAvatar(video: YouTubeVideo) -> some View {
         if let avatarURL = video.channelAvatarURL, let url = URL(string: avatarURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Circle()
-                        .fill(.quaternary)
-                        .overlay {
-                            Image(systemName: "person.fill")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                        }
-                }
+            CachedImage(url: url) {
+                Circle()
+                    .fill(.quaternary)
+                    .overlay {
+                        Image(systemName: "person.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
             }
         } else {
             Circle()

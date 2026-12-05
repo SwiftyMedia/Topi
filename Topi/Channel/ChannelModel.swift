@@ -72,7 +72,10 @@ final class ChannelModel {
             let page = YouTubeChannelParser.channelPage(in: json)
             channel = page.channel ?? channel
             bannerURL = page.bannerURL
-            tabs = page.tabs.filter { Self.supportedKinds.contains($0.kind) && $0.params != nil }
+            let hidesShorts = TopiSettings.shared.hideShorts
+            tabs = page.tabs.filter { tab in
+                Self.supportedKinds.contains(tab.kind) && tab.params != nil && !(hidesShorts && tab.kind == .shorts)
+            }
             homeVideos = tabs.isEmpty ? page.videos.filter { !$0.isShort }.map(withChannel) : []
             contents = [:]
             let kind = tabs.first { $0.kind == selectedKind }?.kind ?? tabs.first?.kind

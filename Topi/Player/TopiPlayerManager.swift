@@ -35,7 +35,15 @@ final class TopiPlayerManager {
     private(set) var videoDetails: YouTubeVideoDetails?
     /// Live chat while the current video is broadcasting, chat replay once
     /// its stream has ended; nil when it has no chat.
-    private(set) var liveChat: LiveChatSource?
+    private(set) var liveChat: LiveChatSource? {
+        didSet { followLiveChat() }
+    }
+    /// The chat itself, followed while the expanded player is up, portrait
+    /// or fullscreen. It lives here rather than in a view: fullscreen covers
+    /// the portrait page, which would stop a view's task.
+    let liveChatModel = LiveChatModel()
+    @ObservationIgnored private var liveChatTask: Task<Void, Never>?
+    @ObservationIgnored private var followedLiveChat: LiveChatSource?
     /// YouTube's reason a live stream has no chat.
     private(set) var chatUnavailableMessage: String?
     /// Videos queued with "Play next" or "Add to queue". They play before
@@ -58,7 +66,9 @@ final class TopiPlayerManager {
     /// When playback pauses by itself; nil when the sleep timer is off.
     private(set) var sleepTimer: SleepTimer?
     /// Plays the audio stream alone, the thumbnail in place of the video.
-    private(set) var isAudioOnly = false
+    private(set) var isAudioOnly = TopiSettings.shared.rememberAudioOnly && TopiSettings.shared.lastAudioOnly
+    /// SponsorBlock segments in the current video, when it's turned on.
+    private(set) var sponsorSegments: [SponsorSegment] = []
 
     enum QueueResult {
         /// Nothing was playing, so it started right away.
@@ -67,8 +77,21 @@ final class TopiPlayerManager {
         case alreadyPlaying
     }
 
-    var isExpanded = false
-    var isFullscreen = false
+    var isExpanded = false {
+        didSet {
+            if !isExpanded { isFullscreen = false }
+            followLiveChat()
+        }
+    }
+    /// Fullscreen is its own landscape screen over the app; leaving it, from
+    /// anywhere, takes that screen away.
+    var isFullscreen = false {
+        didSet {
+            guard oldValue, !isFullscreen else { return }
+            setZoomToFill(false)
+            FullscreenPlayerPresenter.dismiss()
+        }
+    }
     private(set) var isZoomedToFill = false
     /// Shorts screens on screen right now, by tab; see `isShowingShorts(in:)`.
     private(set) var visibleShortsScreens: [AppTab: Int] = [:]
@@ -88,6 +111,15 @@ final class TopiPlayerManager {
     private var sleepTimerTask: Task<Void, Never>?
     private var handoffTask: Task<Void, Never>?
     private var audioRouteTask: Task<Void, Never>?
+    private var sponsorTask: Task<Void, Never>?
+    /// Segments already skipped in this video: seeking back into one plays it.
+    private var skippedSegmentIDs: Set<String> = []
+    /// The current video's HLS stream, looked up early so picture in picture
+    /// can start in the moment it takes to leave the app.
+    private var prefetchedHLS: (videoId: String, url: URL)?
+    /// AVPlayer took the video because the app was being left; it hands back
+    /// if the app comes back without picture in picture starting.
+    private var isAutomaticPictureInPicture = false
     private var resumePosition: Double?
     /// Where the last skip went. mpv reports the new position a moment
     /// later, so quick repeated skips build on this instead.
@@ -139,7 +171,7 @@ final class TopiPlayerManager {
         currentVideo = video
         queue.removeAll { $0.videoId == video.videoId }
 
-        let savedPosition = progressStore.position(for: video.videoId)
+        let savedPosition = TopiSettings.shared.resumePlayback ? progressStore.position(for: video.videoId) : nil
         if video.isLive {
             resumePosition = nil
         } else if let startAt {
@@ -193,6 +225,9 @@ final class TopiPlayerManager {
         metadataTask?.cancel()
         captionsTask?.cancel()
         progressTask?.cancel()
+        sponsorTask?.cancel()
+        sponsorSegments = []
+        prefetchedHLS = nil
         player.clearSubtitles()
         player.onPlaybackEnded = nil
         player.stop()
@@ -230,6 +265,7 @@ final class TopiPlayerManager {
         metadataTask?.cancel()
         captionsTask?.cancel()
         progressTask?.cancel()
+        sponsorTask?.cancel()
 
         player.configure()
         player.stop()
@@ -249,6 +285,12 @@ final class TopiPlayerManager {
         relatedContinuation = nil
         isLoadingMoreRelated = false
         lastSkip = nil
+        sponsorTask?.cancel()
+        sponsorSegments = []
+        skippedSegmentIDs = []
+        if prefetchedHLS?.videoId != video.videoId {
+            prefetchedHLS = nil
+        }
 
         session?.recordWatch(video)
 
@@ -263,6 +305,11 @@ final class TopiPlayerManager {
         }
         progressTask = Task { [weak self] in
             await self?.trackProgress()
+        }
+        if TopiSettings.shared.sponsorBlockOn, !video.isLive {
+            sponsorTask = Task { [weak self] in
+                await self?.followSponsorSegments(in: video.videoId)
+            }
         }
         player.onPlaybackEnded = { [weak self] in
             self?.autoplayNextIfNeeded()
@@ -313,7 +360,12 @@ final class TopiPlayerManager {
                     hlsBitrate: resolved.hlsBitrate
                 )
                 player.setSpeed(playbackSpeed)
+                // A quality change loads a new stream: bring its captions along.
+                if let track = selectedCaptionTrack {
+                    selectCaptionTrack(track)
+                }
                 followHandoff(to: video, startAt: resolved.isLive ? nil : resumePosition)
+                prefetchHLSForPictureInPicture(video)
                 return
             } catch let upcoming as UpcomingLiveStreamError {
                 if Task.isCancelled { return }
@@ -425,6 +477,10 @@ final class TopiPlayerManager {
             let playerJSON = try await client.player(videoId: videoId, client: .web)
             if Task.isCancelled { return }
             captionTracks = YouTubeWatchParser.captionTracks(in: playerJSON)
+            if TopiSettings.shared.captionsOn, selectedCaptionTrack == nil,
+               let track = Self.preferredCaptionTrack(in: captionTracks) {
+                selectCaptionTrack(track)
+            }
             startWatchTimeReporting(for: videoId, playerJSON: playerJSON)
         } catch {
             if !Task.isCancelled {
@@ -457,7 +513,11 @@ final class TopiPlayerManager {
         }
     }
 
-    // MARK: - Now Playing & remote commands
+}
+
+// MARK: - Now Playing & remote commands
+
+extension TopiPlayerManager {
 
     private var isPlayingNow: Bool {
         if case .playing = player.state { return true }
@@ -499,7 +559,7 @@ final class TopiPlayerManager {
         remoteCommandTargets.append(center.seekForwardCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.player.seek(to: self.player.positionSeconds + 10)
+                self.player.seek(to: self.player.positionSeconds + Double(TopiSettings.shared.skipSeconds))
             }
             return .success
         })
@@ -507,7 +567,7 @@ final class TopiPlayerManager {
         remoteCommandTargets.append(center.seekBackwardCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.player.seek(to: max(self.player.positionSeconds - 10, 0))
+                self.player.seek(to: max(self.player.positionSeconds - Double(TopiSettings.shared.skipSeconds), 0))
             }
             return .success
         })
@@ -578,8 +638,7 @@ final class TopiPlayerManager {
         nowPlayingArtworkURL = urlString
         nowPlayingArtwork = nil
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return }
+            guard let image = await TopiImages.image(for: url) else { return }
             nowPlayingArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             updateNowPlaying()
         }
@@ -917,11 +976,12 @@ extension TopiPlayerManager {
         case endOfVideo
     }
 
-    /// Tells YouTube how far the video got, signed in and with history on.
+    /// Tells YouTube how far the video got, signed in and with watch
+    /// activity on.
     /// The WEB `/player` response (fetched for captions) has the stats URLs
     /// YouTube records; the reporter decides when to ping.
     fileprivate func startWatchTimeReporting(for videoId: String, playerJSON: [String: Any]) {
-        guard let session, session.isSignedIn, TopiSettings.shared.saveWatchHistory,
+        guard let session, session.isSignedIn, TopiSettings.shared.sendWatchActivity,
               currentVideo?.videoId == videoId, watchTimeReporter?.videoId != videoId,
               let reporter = YouTubeWatchTimeReporter(
                   client: session.client,
@@ -980,6 +1040,9 @@ extension TopiPlayerManager {
     func setAudioOnly(_ isOn: Bool) {
         guard isAudioOnly != isOn else { return }
         isAudioOnly = isOn
+        if TopiSettings.shared.rememberAudioOnly {
+            TopiSettings.shared.lastAudioOnly = isOn
+        }
         reloadStreamAtCurrentPosition()
     }
 }
@@ -1081,6 +1144,21 @@ extension TopiPlayerManager {
         progressStore.remove(for: videoId)
         player.setSpeed(1)
         updateNowPlaying()
+    }
+
+    /// The track captions turn on with by default: one in the chosen
+    /// language (written by people before auto-generated), else the
+    /// video's own written captions. Auto-generated captions in another
+    /// language are left off.
+    static func preferredCaptionTrack(in tracks: [YouTubeCaptionTrack]) -> YouTubeCaptionTrack? {
+        let language = baseLanguage(TopiSettings.shared.effectiveCaptionLanguage)
+        let matching = tracks.filter { $0.languageCode.map(baseLanguage) == language }
+        return matching.first { !$0.isAutoGenerated } ?? matching.first ?? tracks.first { !$0.isAutoGenerated }
+    }
+
+    /// "pt" for "pt-BR".
+    private static func baseLanguage(_ code: String) -> String {
+        String(code.lowercased().split(separator: "-").first ?? "")
     }
 
     func selectCaptionTrack(_ track: YouTubeCaptionTrack?) {
@@ -1257,9 +1335,11 @@ extension TopiPlayerManager {
         handoffTask?.cancel()
         handoffTask = nil
         guard handoff.isActive else {
+            endAutomaticPictureInPicture()
             handoff.reset()
             return
         }
+        endAutomaticPictureInPicture()
         let position = currentVideo?.isLive == true ? nil : handoff.currentPosition
         let isPlaying = playing ?? handoff.isPlaying
         let wasInPictureInPicture = handoff.isPictureInPictureActive
@@ -1295,6 +1375,9 @@ extension TopiPlayerManager {
         if video.isLive, let target = streamTarget, target.hasPrefix("http") {
             return URL(string: target)
         }
+        if let prefetchedHLS, prefetchedHLS.videoId == video.videoId {
+            return prefetchedHLS.url
+        }
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         do {
             let url = try await StreamFallback.resolveHLSManifest(videoId: video.videoId, using: client)
@@ -1304,6 +1387,31 @@ extension TopiPlayerManager {
                 TopiLog.player.error("No HLS stream for \(video.videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
             return nil
+        }
+    }
+}
+
+// MARK: - Live chat
+
+extension TopiPlayerManager {
+    /// Starts or stops following the chat as the video or the expanded
+    /// player changes.
+    fileprivate func followLiveChat() {
+        let source = isExpanded ? liveChat : nil
+        guard source != followedLiveChat else { return }
+        followedLiveChat = source
+        liveChatTask?.cancel()
+        liveChatTask = nil
+        guard let source else {
+            liveChatModel.reset()
+            return
+        }
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        liveChatTask = Task { [weak self] in
+            guard let model = self?.liveChatModel else { return }
+            await model.run(source: source, client: client) { [weak self] in
+                self?.playbackPosition
+            }
         }
     }
 }
@@ -1350,6 +1458,104 @@ extension TopiPlayerManager {
             player.pause()
             saveCurrentProgress()
             updateNowPlaying()
+        }
+    }
+}
+
+// MARK: - SponsorBlock
+
+extension TopiPlayerManager {
+    /// Loads the video's segments, then skips the ones set to skip as
+    /// playback reaches them, once each.
+    fileprivate func followSponsorSegments(in videoId: String) async {
+        do {
+            let segments = try await SponsorBlockClient.segments(for: videoId)
+            guard !Task.isCancelled, currentVideo?.videoId == videoId else { return }
+            sponsorSegments = segments
+        } catch {
+            if !Task.isCancelled {
+                TopiLog.player.debug("SponsorBlock failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+            return
+        }
+        guard !sponsorSegments.isEmpty else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, currentVideo?.videoId == videoId else { return }
+            skipSponsorSegmentIfNeeded()
+        }
+    }
+
+    private func skipSponsorSegmentIfNeeded() {
+        guard isPlayingNow, let position = playbackPosition else { return }
+        let settings = TopiSettings.shared
+        guard let segment = sponsorSegments.first(where: { segment in
+            !skippedSegmentIDs.contains(segment.id)
+                && position >= segment.start
+                && position < segment.end - 0.5
+                && settings.sponsorBlockAction(for: segment.category) == .skip
+        }) else { return }
+        skippedSegmentIDs.insert(segment.id)
+        seek(to: segment.end)
+        updateNowPlaying()
+        ToastCenter.shared.show("Skipped \(segment.category.title.lowercased())", systemImage: "forward.fill")
+    }
+}
+
+// MARK: - Picture in picture on leaving the app
+
+extension TopiPlayerManager {
+    /// Leaving the app mid-video starts picture in picture, the way
+    /// YouTube does. mpv can't do picture in picture, so AVPlayer takes over
+    /// as the app starts to go (the scene turns inactive) and the system
+    /// opens the window once the app is in the background.
+    func scenePhaseChanged(from oldPhase: ScenePhase, to phase: ScenePhase) {
+        if oldPhase == .active, phase == .inactive {
+            startAutomaticPictureInPictureIfNeeded()
+        } else if phase == .active, isAutomaticPictureInPicture, !handoff.isPictureInPictureActive {
+            // Back without leaving (Control Center, a notification): mpv
+            // keeps the video.
+            takeBackFromHandoff()
+        }
+    }
+
+    private func startAutomaticPictureInPictureIfNeeded() {
+        guard isPlayingNow, canStartPictureInPicture,
+              !handoff.isActive, !handoff.isPreparing, currentVideo != nil else { return }
+        isAutomaticPictureInPicture = true
+        handoff.setAutomaticPictureInPicture(true)
+        handoffTask?.cancel()
+        handoffTask = Task { [weak self] in
+            guard let self else { return }
+            guard await self.handOff(for: .pictureInPicture), !Task.isCancelled else {
+                self.endAutomaticPictureInPicture()
+                return
+            }
+            // Ready too late: picture in picture can't start from the
+            // background, so mpv carries on with the sound.
+            if UIApplication.shared.applicationState == .background, !self.handoff.isPictureInPictureActive {
+                self.takeBackFromHandoff(playing: true)
+            }
+        }
+    }
+
+    fileprivate func endAutomaticPictureInPicture() {
+        guard isAutomaticPictureInPicture else { return }
+        isAutomaticPictureInPicture = false
+        handoff.setAutomaticPictureInPicture(false)
+    }
+
+    /// Looks up the HLS stream AVPlayer would need while the video plays,
+    /// so the switch fits in the moment it takes to leave the app.
+    fileprivate func prefetchHLSForPictureInPicture(_ video: YouTubeVideo) {
+        guard !video.isLive, !isAudioOnly,
+              handoff.supportsPictureInPicture, prefetchedHLS?.videoId != video.videoId else { return }
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        Task { [weak self] in
+            guard let manifest = try? await StreamFallback.resolveHLSManifest(videoId: video.videoId, using: client),
+                  let url = URL(string: manifest),
+                  let self, self.currentVideo?.videoId == video.videoId else { return }
+            self.prefetchedHLS = (video.videoId, url)
         }
     }
 }

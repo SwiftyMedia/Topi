@@ -73,18 +73,20 @@ struct SubscriptionsView: View {
     }
 
     private var feed: some View {
-        ScrollView {
+        let videos = FeedPreferences.visible(model.videos)
+        return ScrollView {
             LazyVStack(spacing: TopiTheme.feedSpacing) {
                 if !recentChannels.isEmpty {
                     channelStrip
                 }
 
-                ForEach(model.videos, id: \.videoId) { video in
+                ForEach(videos, id: \.videoId) { video in
                     VideoRowView(video: video) {
                         playerManager.playNow(video)
                     }
+                    .dimmedIfWatched(video)
                     .onAppear {
-                        if video.videoId == model.videos.last?.videoId {
+                        if video.videoId == videos.last?.videoId {
                             Task { await model.loadMore(using: session) }
                         }
                     }

@@ -65,10 +65,9 @@ final class YouTubeAccountSession {
 
     let client: InnerTubeClient
     private let store: YouTubeAuthStore
-    private let historyDefaultsKey = "topi.watchHistory.v1"
     private static let subscribedChannelsDefaultsKey = "topi.subscribedChannels.v1"
     private static let notificationPrefsDefaultsKey = "topi.notificationPrefs.v1"
-    private let maxLocalHistoryCount = 200
+    private let maxLocalHistoryCount = TopiStore.historyLimit
     private var hasLoadedSession = false
     /// Last auth state written to the Keychain, so unchanged cookies aren't
     /// rewritten every time the app leaves the foreground.
@@ -80,7 +79,7 @@ final class YouTubeAccountSession {
     ) {
         self.client = client
         self.store = store
-        self.localHistory = Self.loadPersistedHistory(key: historyDefaultsKey)
+        self.localHistory = TopiStore.shared.loadHistory()
         if let stored = UserDefaults.standard.dictionary(forKey: Self.subscribedChannelsDefaultsKey) {
             self.channelSubscriptions = stored.compactMapValues { value in
                 guard let dict = value as? [String: Any] else { return nil }
@@ -577,11 +576,6 @@ final class YouTubeAccountSession {
         }
     }
 
-    private func persistHistory() {
-        guard let data = try? JSONEncoder().encode(localHistory) else { return }
-        UserDefaults.standard.set(data, forKey: historyDefaultsKey)
-    }
-
     private func persistSubscribedChannels() {
         let raw = channelSubscriptions.mapValues { info in
             [
@@ -596,14 +590,6 @@ final class YouTubeAccountSession {
     private func persistNotificationPreferences() {
         let raw = channelNotificationPreferences.mapValues(\.rawValue)
         UserDefaults.standard.set(raw, forKey: Self.notificationPrefsDefaultsKey)
-    }
-
-    private static func loadPersistedHistory(key: String) -> [YouTubeVideo] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([YouTubeVideo].self, from: data) else {
-            return []
-        }
-        return decoded
     }
 }
 
@@ -757,11 +743,11 @@ extension YouTubeAccountSession {
         if localHistory.count > maxLocalHistoryCount {
             localHistory = Array(localHistory.prefix(maxLocalHistoryCount))
         }
-        persistHistory()
+        TopiStore.shared.recordWatch(video)
     }
 
     func clearLocalHistory() {
         localHistory.removeAll()
-        UserDefaults.standard.removeObject(forKey: historyDefaultsKey)
+        TopiStore.shared.clearHistory()
     }
 }

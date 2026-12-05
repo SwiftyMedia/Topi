@@ -6,11 +6,13 @@
 //
 
 import SwiftUI
+import SwiftyTube
 
 struct ContentView: View {
     @State private var router = AppRouter()
     @State private var session = YouTubeAccountSession()
     @State private var playerManager = TopiPlayerManager()
+    @State private var settings = TopiSettings.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -23,11 +25,13 @@ struct ContentView: View {
                 TabIcon(title: "Home", systemImage: "house")
             }
 
-            Tab(value: AppTab.shorts) {
-                YouTubeShortsView()
-                    .environment(\.appTab, .shorts)
-            } label: {
-                TabIcon(title: "Shorts", systemImage: "play.rectangle.on.rectangle")
+            if !settings.hideShorts {
+                Tab(value: AppTab.shorts) {
+                    YouTubeShortsView()
+                        .environment(\.appTab, .shorts)
+                } label: {
+                    TabIcon(title: "Shorts", systemImage: "play.rectangle.on.rectangle")
+                }
             }
 
             Tab(value: AppTab.subscriptions) {
@@ -57,7 +61,7 @@ struct ContentView: View {
             }
         }
         .tint(.primary)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabBarMinimizeBehavior(.never)
         .overlay {
             if playerManager.isExpanded && playerManager.currentVideo != nil {
                 PersistentYouTubePlayerView {
@@ -89,10 +93,24 @@ struct ContentView: View {
         .environment(playerManager)
         .environment(router)
         .task {
+            applyTheme(settings.theme)
             playerManager.attach(session: session)
+            await session.client.updateLocale(settings.youtubeLocale)
             await session.loadSavedSessionIfNeeded()
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: settings.theme) { _, theme in
+            applyTheme(theme)
+        }
+        .onChange(of: settings.effectiveRegion) {
+            Task { await session.client.updateLocale(settings.youtubeLocale) }
+        }
+        .onChange(of: settings.hideShorts) { _, hidden in
+            if hidden, router.selectedTab == .shorts {
+                router.selectedTab = .home
+            }
+        }
+        .onChange(of: scenePhase) { oldPhase, phase in
+            playerManager.scenePhaseChanged(from: oldPhase, to: phase)
             // Save cookies YouTube rotated during this session before the
             // app can be suspended or killed.
             if phase != .active {
@@ -131,6 +149,21 @@ struct ContentView: View {
 
     private var showsFloatingPlayer: Bool {
         playerManager.currentVideo != nil && !playerManager.isExpanded && !floatingPlayerHidden
+    }
+
+    /// Set on the window rather than with `preferredColorScheme`, so menus,
+    /// alerts and sheets follow it too, and System hands back to the device.
+    private func applyTheme(_ theme: AppearanceTheme) {
+        let style: UIUserInterfaceStyle = switch theme {
+        case .system: .unspecified
+        case .dark: .dark
+        case .light: .light
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            for window in (scene as? UIWindowScene)?.windows ?? [] {
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
 
     private func cancelPendingSignIn() {

@@ -73,12 +73,8 @@ struct PlaylistRowView: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
-                AsyncImage(url: playlist.thumbnailURL.flatMap(URL.init(string:))) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        TopiTheme.chip
-                    }
+                CachedImage(url: playlist.thumbnailURL.flatMap(URL.init(string:))) {
+                    TopiTheme.chip
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))

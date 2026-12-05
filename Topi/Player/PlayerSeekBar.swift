@@ -15,6 +15,8 @@ import SwiftyTube
 struct PlayerSeekBar<Accessory: View>: View {
     let player: MpvPlayerController
     let chapters: [YouTubeChapter]
+    /// SponsorBlock segments to mark, in their category's color.
+    var segments: [SponsorSegment] = []
     /// Seeks the player; called once when a drag ends.
     let onSeek: (Double) -> Void
     /// Buttons at the trailing end of the time row.
@@ -110,6 +112,16 @@ struct PlayerSeekBar<Accessory: View>: View {
                     .fill(TopiTheme.progress)
                     .frame(width: max(width * playedFraction, 0), height: trackHeight)
 
+                ForEach(markedSegments) { segment in
+                    Rectangle()
+                        .fill(segment.category.color)
+                        .frame(
+                            width: max(width * (min(segment.end, duration) - segment.start) / duration, 2),
+                            height: trackHeight
+                        )
+                        .offset(x: width * segment.start / duration)
+                }
+
                 // Chapter boundaries cut small gaps into the track.
                 ForEach(chapterBoundaries, id: \.self) { fraction in
                     Rectangle()
@@ -158,6 +170,13 @@ struct PlayerSeekBar<Accessory: View>: View {
                     }
                 }
             }
+    }
+
+    /// Segments set to skip or show, inside the video.
+    private var markedSegments: [SponsorSegment] {
+        guard duration > 0 else { return [] }
+        let settings = TopiSettings.shared
+        return segments.filter { $0.start < duration && settings.sponsorBlockAction(for: $0.category) != .off }
     }
 
     private var chapterBoundaries: [Double] {

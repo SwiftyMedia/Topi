@@ -28,12 +28,8 @@ struct SearchChannelRow: View {
 
     private var content: some View {
         HStack(spacing: 16) {
-            AsyncImage(url: channel.thumbnailURL.flatMap(URL.init(string:))) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    Circle().fill(TopiTheme.chip)
-                }
+            CachedImage(url: channel.thumbnailURL.flatMap(URL.init(string:))) {
+                Circle().fill(TopiTheme.chip)
             }
             .frame(width: 88, height: 88)
             .clipShape(Circle())

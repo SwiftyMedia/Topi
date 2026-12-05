@@ -23,6 +23,11 @@ final class YouTubeSearchModel {
     /// paid and won't play.
     static let resultTypes: [YouTubeSearchFilter] = [.video, .shorts, .channel, .playlist]
 
+    /// `resultTypes`, without Shorts when they're hidden.
+    static var visibleResultTypes: [YouTubeSearchFilter] {
+        TopiSettings.shared.hideShorts ? resultTypes.filter { $0 != .shorts } : resultTypes
+    }
+
     private(set) var entries: [Entry] = []
     private(set) var correction: YouTubeSearchCorrection?
     private(set) var isLoading = false
@@ -32,7 +37,7 @@ final class YouTubeSearchModel {
     private(set) var activeQuery: String?
     private(set) var options = YouTubeSearchOptions()
     private(set) var suggestions: [String] = []
-    let recents = RecentSearches()
+    let recents = RecentSearches.shared
 
     var hasSearched: Bool { activeQuery != nil }
 
@@ -50,7 +55,9 @@ final class YouTubeSearchModel {
     func search(_ query: String, correctsSpelling: Bool = true, using session: YouTubeAccountSession) async {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        recents.add(query)
+        if TopiSettings.shared.saveSearchHistory {
+            recents.add(query)
+        }
         self.correctsSpelling = correctsSpelling
         await run(query, keepingResults: false, using: session)
     }

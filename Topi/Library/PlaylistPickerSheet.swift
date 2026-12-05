@@ -171,12 +171,8 @@ struct PlaylistPickerSheet: View {
     @ViewBuilder
     private func playlistThumbnail(_ thumbnailURL: String?) -> some View {
         if let thumbnailURL, let url = URL(string: thumbnailURL) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    thumbnailPlaceholder
-                }
+            CachedImage(url: url) {
+                thumbnailPlaceholder
             }
         } else {
             thumbnailPlaceholder

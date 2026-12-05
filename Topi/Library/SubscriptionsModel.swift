@@ -38,6 +38,7 @@ final class SubscriptionsModel {
                 client: .web
             )
             videos = YouTubeFeedParser.videos(in: response)
+            TopiImages.prefetch(feedImages: videos)
             continuationToken = YouTubeFeedParser.continuation(in: response)
             session.markSubscribedChannels(videos)
         } catch {
@@ -65,7 +66,9 @@ final class SubscriptionsModel {
             )
             let newVideos = YouTubeFeedParser.videos(in: response)
             let existingIDs = Set(videos.map(\.videoId))
-            videos.append(contentsOf: newVideos.filter { !existingIDs.contains($0.videoId) })
+            let added = newVideos.filter { !existingIDs.contains($0.videoId) }
+            videos.append(contentsOf: added)
+            TopiImages.prefetch(feedImages: added)
             session.markSubscribedChannels(newVideos)
             let nextToken = YouTubeFeedParser.continuation(in: response)
             continuationToken = (nextToken != token) ? nextToken : nil

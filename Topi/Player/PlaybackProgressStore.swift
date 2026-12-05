@@ -9,24 +9,21 @@ import Foundation
 import Observation
 
 /// Remembers where each video was left off so replays can resume, and how
-/// much of it was watched for the red bar under thumbnails.
+/// much of it was watched for the red bar under thumbnails. Kept in Core
+/// Data (`TopiStore`); this holds it in memory for quick lookups.
 @MainActor
 @Observable
 final class PlaybackProgressStore {
     static let shared = PlaybackProgressStore()
 
-    private static let defaultsKey = "topi.playbackProgress.v1"
-    private static let fractionsKey = "topi.playbackFraction.v1"
-
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let store = TopiStore.shared
     private var progress: [String: Double]
     /// Share of the video watched, 0...1. Kept after a video is finished
     /// (as 1) so its thumbnail still shows it as watched.
     private var fractions: [String: Double]
 
     private init() {
-        progress = (defaults.dictionary(forKey: Self.defaultsKey) ?? [:]).compactMapValues { $0 as? Double }
-        fractions = (defaults.dictionary(forKey: Self.fractionsKey) ?? [:]).compactMapValues { $0 as? Double }
+        (progress, fractions) = store.loadProgress()
     }
 
     func position(for videoId: String) -> Double? {
@@ -50,7 +47,7 @@ final class PlaybackProgressStore {
         if duration.isFinite, duration > 0 {
             fractions[videoId] = min(seconds / duration, 1)
         }
-        persist()
+        persist(videoId)
     }
 
     /// Watched to the end: the next play starts over, and the thumbnail
@@ -59,26 +56,25 @@ final class PlaybackProgressStore {
         guard progress[videoId] != nil || fractions[videoId] != 1 else { return }
         progress.removeValue(forKey: videoId)
         fractions[videoId] = 1
-        persist()
+        persist(videoId)
     }
 
     func remove(for videoId: String) {
         let hadPosition = progress.removeValue(forKey: videoId) != nil
         let hadFraction = fractions.removeValue(forKey: videoId) != nil
         guard hadPosition || hadFraction else { return }
-        persist()
+        store.removeProgress(videoId: videoId)
     }
 
     func clear() {
         guard !progress.isEmpty || !fractions.isEmpty else { return }
         progress.removeAll()
         fractions.removeAll()
-        defaults.removeObject(forKey: Self.defaultsKey)
-        defaults.removeObject(forKey: Self.fractionsKey)
+        store.clearProgress()
     }
 
-    private func persist() {
-        defaults.set(progress, forKey: Self.defaultsKey)
-        defaults.set(fractions, forKey: Self.fractionsKey)
+    /// Writes one video's row, not the whole table.
+    private func persist(_ videoId: String) {
+        store.saveProgress(videoId: videoId, position: progress[videoId], fraction: fractions[videoId])
     }
 }

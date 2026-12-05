@@ -19,12 +19,8 @@ struct ShortsTile: View {
         Color.clear
             .aspectRatio(9 / 16, contentMode: .fit)
             .overlay {
-                AsyncImage(url: URL(string: video.thumbnailURL ?? "https://i.ytimg.com/vi/\(video.videoId)/oar2.jpg")) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        TopiTheme.chip
-                    }
+                CachedImage(url: URL(string: video.thumbnailURL ?? "https://i.ytimg.com/vi/\(video.videoId)/oar2.jpg")) {
+                    TopiTheme.chip
                 }
             }
             .overlay(alignment: .bottomLeading) {

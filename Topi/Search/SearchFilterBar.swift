@@ -18,7 +18,7 @@ struct SearchFilterBar: View {
             HStack(spacing: 8) {
                 filtersMenu
                 chip("All", selected: options.type == nil) { set(\.type, nil) }
-                ForEach(YouTubeSearchModel.resultTypes, id: \.self) { type in
+                ForEach(YouTubeSearchModel.visibleResultTypes, id: \.self) { type in
                     chip(type.title, selected: options.type == type) { set(\.type, type) }
                 }
             }

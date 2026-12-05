@@ -1,0 +1,184 @@
+//
+//  FullscreenPlayer.swift
+//  Topi
+//
+//  Created by 686udjie on 05/12/2026.
+//
+
+import SwiftUI
+import SwiftyTube
+import UIKit
+
+/// Fullscreen is its own landscape-only screen, presented over the app the
+/// way a movie player is. iOS brings it in already sideways, sliding in
+/// from the side, instead of turning the portrait page around under the
+/// video.
+@MainActor
+enum FullscreenPlayerPresenter {
+    private static weak var controller: UIViewController?
+    private static var afterDismissal: [() -> Void] = []
+
+    static func present(_ content: some View) {
+        guard controller == nil, let presenter = topViewController() else { return }
+        let controller = LandscapePlayerController(rootView: AnyView(content))
+        controller.modalPresentationStyle = .fullScreen
+        self.controller = controller
+        TopiOrientation.supported = TopiOrientation.normal.union(.landscape)
+
+        if let leaving = presenter.presentedViewController, leaving.isBeingDismissed,
+           let coordinator = presenter.transitionCoordinator {
+            // Back in before the last fullscreen has gone: wait for it.
+            coordinator.animate(alongsideTransition: nil) { _ in
+                presenter.present(controller, animated: true)
+            }
+        } else {
+            presenter.present(controller, animated: true)
+        }
+    }
+
+    /// Takes the fullscreen screen away; the app turns back upright with it.
+    static func dismiss() {
+        guard let controller, let presenter = controller.presentingViewController else {
+            runAfterDismissal()
+            return
+        }
+        self.controller = nil
+        TopiOrientation.supported = TopiOrientation.normal
+        presenter.dismiss(animated: true) {
+            runAfterDismissal()
+        }
+    }
+
+    /// Runs `action` once fullscreen has gone, for what can't show over it
+    /// (the sign-in sheet).
+    static func whenDismissed(_ action: @escaping () -> Void) {
+        if controller == nil {
+            action()
+        } else {
+            afterDismissal.append(action)
+        }
+    }
+
+    private static func runAfterDismissal() {
+        let actions = afterDismissal
+        afterDismissal = []
+        actions.forEach { $0() }
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+}
+
+/// Hosts the fullscreen player in landscape only, without the status bar
+/// or the home indicator in the way.
+private final class LandscapePlayerController: UIHostingController<AnyView> {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .landscape
+    }
+
+    /// The way the phone is held, if it's sideways already.
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+    }
+
+    override var prefersStatusBarHidden: Bool {
+        true
+    }
+
+    override var prefersHomeIndicatorAutoHidden: Bool {
+        true
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+    }
+}
+
+/// The fullscreen player: the video edge to edge, its controls clear of the
+/// Dynamic Island and the home indicator, and live chat or suggestions in
+/// a panel beside it.
+struct FullscreenPlayerScreen: View {
+    let liveChat: LiveChatModel
+    let onCollapse: () -> Void
+    let onSetFullscreen: (Bool) -> Void
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(YouTubeAccountSession.self) private var session
+    @State private var showControls = true
+    /// Fullscreen lock: gestures and controls are off until it's undone.
+    @State private var isLocked = false
+    @State private var fullscreenPanel: FullscreenPanel?
+    @State private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                Color.black
+                    .ignoresSafeArea()
+
+                if let video = playerManager.currentVideo {
+                    PlayerVideoLayers(
+                        video: video,
+                        isActive: playerManager.isFullscreen,
+                        showControls: $showControls,
+                        dragOffset: $dragOffset,
+                        isLocked: $isLocked,
+                        onCollapse: onCollapse,
+                        onSetFullscreen: onSetFullscreen
+                    )
+                    .ignoresSafeArea()
+
+                    // Gone as fullscreen leaves, before they'd take the
+                    // portrait layout.
+                    if playerManager.isFullscreen {
+                        PlayerControlsLayer(
+                            video: video,
+                            showControls: $showControls,
+                            isLocked: $isLocked,
+                            fullscreenPanel: $fullscreenPanel,
+                            onCollapse: onCollapse,
+                            onSetFullscreen: onSetFullscreen
+                        )
+                    }
+                }
+            }
+
+            if let fullscreenPanel {
+                Group {
+                    switch fullscreenPanel {
+                    case .chat where playerManager.liveChat != nil:
+                        LiveChatSidePanel(model: liveChat) {
+                            closePanel()
+                        } onSignIn: {
+                            FullscreenPlayerPresenter.whenDismissed { session.requestSignIn() }
+                            onSetFullscreen(false)
+                        }
+                    case .suggestions:
+                        FullscreenSuggestionsPanel(onClose: closePanel)
+                    default:
+                        EmptyView()
+                    }
+                }
+                .frame(width: 320)
+                .transition(.move(edge: .trailing))
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .tint(.primary)
+        .toastHost(bottomPadding: 24)
+    }
+
+    private func closePanel() {
+        withAnimation(.easeInOut(duration: 0.25)) { fullscreenPanel = nil }
+    }
+}

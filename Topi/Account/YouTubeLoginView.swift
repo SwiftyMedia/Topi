@@ -62,7 +62,7 @@ struct YouTubeLoginView: View {
     }
 
     private var feed: some View {
-        let videos = filter.apply(to: model.recommendations)
+        let videos = filter.apply(to: FeedPreferences.visible(model.recommendations))
         return ScrollView {
             LazyVStack(spacing: TopiTheme.feedSpacing, pinnedViews: []) {
                 filterChips
@@ -72,7 +72,9 @@ struct YouTubeLoginView: View {
                     TopiMessageView(
                         title: filter.emptyTitle,
                         systemImage: "line.3.horizontal.decrease.circle",
-                        message: "Pull to refresh, or pick another filter."
+                        message: model.isGuestFeed && filter == .all
+                            ? "Search for something to watch. Home fills in from what you watch."
+                            : "Pull to refresh, or pick another filter."
                     )
                     .padding(.top, 60)
                 }
@@ -81,6 +83,7 @@ struct YouTubeLoginView: View {
                     VideoRowView(video: video) {
                         playerManager.playNow(video)
                     }
+                    .dimmedIfWatched(video)
                     .onAppear {
                         if video.videoId == videos.last?.videoId {
                             Task { await model.loadMoreHome(using: session) }

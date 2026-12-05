@@ -12,6 +12,8 @@ import Observation
 @MainActor
 @Observable
 final class RecentSearches {
+    static let shared = RecentSearches()
+
     private static let defaultsKey = "youtube.recentSearches"
     private static let limit = 30
 

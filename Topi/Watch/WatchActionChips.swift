@@ -17,6 +17,9 @@ struct WatchActionChips: View {
     let onSaveToPlaylist: () -> Void
 
     @Environment(YouTubeAccountSession.self) private var session
+    @State private var settings = TopiSettings.shared
+    /// From Return YouTube Dislike, when it's on.
+    @State private var dislikeCount: (videoId: String, count: Int)?
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -44,6 +47,17 @@ struct WatchActionChips: View {
             .padding(.horizontal, TopiTheme.pagePadding)
         }
         .scrollIndicators(.hidden)
+        .task(id: DislikeRequest(videoId: video.videoId, isOn: settings.returnDislikesOn)) {
+            guard settings.returnDislikesOn,
+                  let count = await ReturnYouTubeDislike.dislikes(for: video.videoId),
+                  !Task.isCancelled else { return }
+            dislikeCount = (video.videoId, count)
+        }
+    }
+
+    private var dislikeText: String? {
+        guard settings.returnDislikesOn, let dislikeCount, dislikeCount.videoId == video.videoId else { return nil }
+        return ReturnYouTubeDislike.format(dislikeCount.count)
     }
 
     /// YouTube's split pill: like and its count, a hairline, dislike.
@@ -80,11 +94,17 @@ struct WatchActionChips: View {
                 TopiHaptics.selection()
                 Task { await session.toggleDislike(for: video) }
             } label: {
-                Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .padding(.leading, 12)
-                    .padding(.trailing, 14)
-                    .frame(height: TopiTheme.chipHeight)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    if let dislikeText {
+                        Text(dislikeText)
+                            .monospacedDigit()
+                    }
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 14)
+                .frame(height: TopiTheme.chipHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isDisliked ? "Remove dislike" : "Dislike")
@@ -93,6 +113,11 @@ struct WatchActionChips: View {
         .foregroundStyle(Color.primary)
         .background(TopiTheme.chip, in: Capsule())
     }
+}
+
+private struct DislikeRequest: Equatable {
+    let videoId: String
+    let isOn: Bool
 }
 
 /// Icon and title in a chip, a little tighter than the system default.
@@ -113,6 +138,9 @@ private struct WatchLaterChip: View {
     @Environment(YouTubeAccountSession.self) private var session
     @State private var isInWatchLater = false
     @State private var isWorking = false
+    /// The video and sign-in state last checked, so the page coming back
+    /// (after fullscreen, say) doesn't check again.
+    @State private var checkedKey: String?
 
     var body: some View {
         Button {
@@ -128,12 +156,18 @@ private struct WatchLaterChip: View {
         .disabled(isWorking)
         .accessibilityLabel(isInWatchLater ? "Remove from Watch later" : "Save to Watch later")
         .task(id: "\(video.videoId)|\(session.isSignedIn)") {
+            let key = "\(video.videoId)|\(session.isSignedIn)"
+            guard key != checkedKey else { return }
             isInWatchLater = false
-            guard session.isSignedIn else { return }
-            isInWatchLater = await session.playlistContainsVideo(
-                video.videoId,
-                playlistId: YouTubeFeeds.watchLaterPlaylistId
-            )
+            if session.isSignedIn {
+                let saved = await session.playlistContainsVideo(
+                    video.videoId,
+                    playlistId: YouTubeFeeds.watchLaterPlaylistId
+                )
+                guard !Task.isCancelled else { return }
+                isInWatchLater = saved
+            }
+            checkedKey = key
         }
     }
 
