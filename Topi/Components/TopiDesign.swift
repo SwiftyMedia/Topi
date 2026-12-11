@@ -261,6 +261,8 @@ struct TopiChipStyle: ButtonStyle {
             .padding(.horizontal, 14)
             .frame(height: TopiTheme.chipHeight)
             .contentShape(Capsule())
+            .contentShape(.hoverEffect, Capsule())
+            .hoverEffect(.highlight)
             .glassEffect(.regular.tint(isSelected ? TopiTheme.accent : nil).interactive(), in: .capsule)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

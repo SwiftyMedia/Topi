@@ -15,6 +15,7 @@ struct YouTubeSearchView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(AppRouter.self) private var router
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = YouTubeSearchModel()
     @State private var query = ""
     @FocusState private var isFieldFocused: Bool
@@ -89,6 +90,9 @@ struct YouTubeSearchView: View {
                 }
             }
             .padding(.bottom, 12)
+            // Mixed results (channels, shelves) stay one column, centered in a wide window
+            .frame(maxWidth: TopiLayout.readableWidth)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.immediately)
         .background(TopiTheme.background.ignoresSafeArea())
@@ -146,7 +150,7 @@ struct YouTubeSearchView: View {
     private var shortsGrid: some View {
         let shorts = model.visibleShorts
         return VStack(spacing: 12) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+            LazyVGrid(columns: TopiLayout.tileColumns(compact: 2, minimum: 170, spacing: 8, sizeClass: sizeClass), spacing: 8) {
                 ForEach(Array(shorts.enumerated()), id: \.offset) { index, video in
                     NavigationLink(value: ShortsRoute(videos: shorts, startIndex: index)) {
                         ShortsTile(video: video, showsTitle: true)
@@ -171,7 +175,8 @@ struct YouTubeSearchView: View {
     private func row(for item: YouTubeSearchItem) -> some View {
         switch item {
         case .video(let video):
-            VideoRowView(video: video) { open(video) }
+            // On an iPad, thumbnail beside the title, as on YouTube's own wide search
+            VideoRowView(video: video, style: sizeClass == .regular ? .compact : .feed) { open(video) }
         case .channel(let channel):
             SearchChannelRow(channel: channel)
         case .playlist(let playlist):

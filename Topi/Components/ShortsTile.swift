@@ -28,6 +28,7 @@ struct ShortsTile: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
+            .topiPointerLift(cornerRadius: 8)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(video.title.isEmpty ? "Short" : video.title)
             .accessibilityValue(video.viewCountText ?? "")

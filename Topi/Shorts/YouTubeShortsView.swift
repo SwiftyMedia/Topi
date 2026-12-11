@@ -48,6 +48,8 @@ struct YouTubeShortsView: View {
             }
             .background(Color.black.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            // Over the black page the bar turns dark; its selected tab has to follow
+            .toolbarColorScheme(.dark, for: .tabBar)
             // On the root page only: a channel pushed on top brings the
             // floating player back.
             .shortsScreen()
@@ -58,12 +60,6 @@ struct YouTubeShortsView: View {
             if selectedIndex == nil, !model.videoIds.isEmpty {
                 selectedIndex = 0
             }
-        }
-        .onAppear {
-            TopiOrientation.setPortrait()
-        }
-        .onDisappear {
-            TopiOrientation.setPortrait()
         }
     }
 }
@@ -104,6 +100,9 @@ extension View {
 struct ShortsPager: View {
     let model: YouTubeShortsModel
     @Binding var selectedIndex: Int?
+
+    /// Width to height past which a Short stops filling the page; phones are under 0.5, an upright iPad over 0.65
+    private static let widestFullPage: CGFloat = 0.6
 
     @Environment(YouTubeAccountSession.self) private var session
     @State private var isOnScreen = false
@@ -166,8 +165,8 @@ struct ShortsPager: View {
             wantsInfo: wantsInfo
         )
         GeometryReader { pageGeo in
-            if pageGeo.size.width > pageGeo.size.height {
-                // Landscape: a centred 9:16 column, like YouTube.
+            if pageGeo.size.width > pageGeo.size.height * Self.widestFullPage {
+                // Wider than a phone (an iPad, landscape): a centred 9:16 column, like YouTube
                 page
                     .aspectRatio(9 / 16, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -460,9 +459,9 @@ private struct ShortsPageView: View {
                 Task { await session.toggleDislike(for: stubVideo) }
             }
 
-            // The same icon as the fullscreen player's chat button.
+            // The same icon as the fullscreen player's comments button
             railAction(
-                icon: "bubble.left.and.bubble.right",
+                icon: "text.bubble",
                 label: info?.commentCountText ?? "Comments",
                 accessibilityLabel: "Comments"
             ) {

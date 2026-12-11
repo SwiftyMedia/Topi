@@ -78,16 +78,24 @@ enum FullscreenPlayerPresenter {
     }
 }
 
-/// Hosts the fullscreen player in landscape only, without the status bar
+/// Hosts the fullscreen player in landscape only on iPhone, without the status bar
 /// or the home indicator in the way.
 private final class LandscapePlayerController: UIHostingController<AnyView> {
+    /// An iPad stays the way it's held: it may sit upright in a keyboard case or share the screen
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .landscape
+        isPad ? .all : .landscape
     }
 
-    /// The way the phone is held, if it's sideways already.
+    /// The way the device is held, if it's sideways already; an iPad as it is
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+        if isPad, let current = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first?.interfaceOrientation, current != .unknown {
+            return current
+        }
+        return UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
     }
 
     override var prefersStatusBarHidden: Bool {
@@ -121,9 +129,16 @@ struct FullscreenPlayerScreen: View {
     @State private var isLocked = false
     @State private var fullscreenPanel: FullscreenPanel?
     @State private var dragOffset: CGFloat = 0
+    @State private var screenSize: CGSize = .zero
+
+    /// An iPad held upright: a panel goes under the video, not beside it
+    private var isUpright: Bool {
+        screenSize.height > screenSize.width
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = isUpright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ZStack {
                 Color.black
                     .ignoresSafeArea()
@@ -182,10 +197,11 @@ struct FullscreenPlayerScreen: View {
                         EmptyView()
                     }
                 }
-                .frame(width: 320)
-                .transition(.move(edge: .trailing))
+                .frame(width: isUpright ? nil : 320, height: isUpright ? screenSize.height * 0.55 : nil)
+                .transition(.move(edge: isUpright ? .bottom : .trailing))
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { screenSize = $0 }
         .background(Color.black.ignoresSafeArea())
         .tint(.primary)
         .toastHost(bottomPadding: 24)

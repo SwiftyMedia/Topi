@@ -103,6 +103,8 @@ final class TopiPlayerManager {
         }
     }
     private(set) var isZoomedToFill = false
+    /// Asked for by the keyboard; the watch page opens fullscreen, since it holds what fullscreen shows
+    var wantsFullscreen = false
     /// Shorts screens on screen right now, by tab; see `isShowingShorts(in:)`.
     private(set) var visibleShortsScreens: [AppTab: Int] = [:]
 

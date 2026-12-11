@@ -16,6 +16,10 @@ struct CommentsSheetView: View {
     let placement: WatchPanelPlacement
     /// Closes the panel; a sheet dismisses itself when nil
     var onClose: (() -> Void)?
+    /// Under "Comments are turned off", e.g. why a live stream has no chat
+    var disabledMessage: String?
+    /// Inline only: what scrolls above the comments, like the video's details
+    var pageTop: AnyView?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -45,19 +49,26 @@ struct CommentsSheetView: View {
         commentsContinuation: String?,
         model: CommentsViewModel? = nil,
         placement: WatchPanelPlacement = .sheet,
-        onClose: (() -> Void)? = nil
+        onClose: (() -> Void)? = nil,
+        disabledMessage: String? = nil,
+        pageTop: AnyView? = nil
     ) {
         self.videoId = videoId
         self.commentsContinuation = commentsContinuation
         self.placement = placement
         self.onClose = onClose
+        self.disabledMessage = disabledMessage
+        self.pageTop = pageTop
         _model = State(initialValue: model ?? CommentsViewModel())
     }
 
     private var isInPlace: Bool { placement != .sheet }
 
     private func close() {
-        if let onClose {
+        if placement == .inline {
+            // Inline stays open: back to the list instead
+            path.removeAll()
+        } else if let onClose {
             onClose()
         } else {
             dismiss()
@@ -87,6 +98,10 @@ struct CommentsSheetView: View {
             guard threadId == nil else { return }
             clearReplyTarget()
         }
+        .onChange(of: videoId) {
+            // A thread of the last video means nothing on the next
+            path.removeAll()
+        }
         .watchPanelSurface(placement, dragOffset: closeDragOffset)
         .environment(\.openURL, OpenURLAction { url in
             handleLink(url)
@@ -103,11 +118,36 @@ struct CommentsSheetView: View {
         }
     }
 
+    @ViewBuilder
     private var commentsPage: some View {
-        VStack(spacing: 0) {
-            header
-            content
+        if placement == .inline {
+            inlinePage
+        } else {
+            VStack(spacing: 0) {
+                header
+                content
+            }
         }
+    }
+
+    /// One scroll from the page's top through every comment, paging in more at the end
+    private var inlinePage: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let pageTop {
+                    pageTop
+                }
+                header
+                if showsRows {
+                    commentRows
+                } else {
+                    content
+                        .frame(minHeight: 240)
+                }
+            }
+            .padding(.bottom, 4)
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     // MARK: - Header
@@ -144,7 +184,7 @@ struct CommentsSheetView: View {
         case .idle, .loading:
             TopiLoadingView()
         case .disabled:
-            TopiMessageView(title: "Comments are turned off", systemImage: "text.bubble")
+            TopiMessageView(title: "Comments are turned off", systemImage: "text.bubble", message: disabledMessage)
         case .error(let message):
             TopiMessageView(
                 title: "Couldn’t load comments",
@@ -173,39 +213,50 @@ struct CommentsSheetView: View {
     private var commentsList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(model.items) { comment in
-                    CommentRow(
-                        comment: comment,
-                        onOpenReplies: { path.append(CommentThreadRoute(commentId: comment.id)) },
-                        actions: rowActions
-                    )
-                    .padding(.horizontal, TopiTheme.pagePadding)
-                    .padding(.vertical, 12)
-                    .onAppear {
-                        if comment.id == model.items.last?.id {
-                            Task { await model.loadMore() }
-                        }
-                    }
-                }
-
-                if model.status == .loadingMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                } else if model.moreFailed {
-                    Button("Couldn’t load more. Tap to retry.") {
-                        Task { await model.loadMore() }
-                    }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(TopiTheme.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                }
+                commentRows
             }
             .padding(.vertical, 4)
             .watchPanelPullToClose(placement, dragOffset: $closeDragOffset, onClose: close)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// Rows show once a page is in, and stay while the next loads
+    private var showsRows: Bool {
+        (model.status == .ready || model.status == .loadingMore) && !model.items.isEmpty
+    }
+
+    /// Each comment, then the next page's spinner or a retry
+    @ViewBuilder
+    private var commentRows: some View {
+        ForEach(model.items) { comment in
+            CommentRow(
+                comment: comment,
+                onOpenReplies: { path.append(CommentThreadRoute(commentId: comment.id)) },
+                actions: rowActions
+            )
+            .padding(.horizontal, TopiTheme.pagePadding)
+            .padding(.vertical, 12)
+            .onAppear {
+                if comment.id == model.items.last?.id {
+                    Task { await model.loadMore() }
+                }
+            }
+        }
+
+        if model.status == .loadingMore {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        } else if model.moreFailed {
+            Button("Couldn’t load more. Tap to retry.") {
+                Task { await model.loadMore() }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(TopiTheme.textSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+        }
     }
 
     private var rowActions: CommentRowActions {
@@ -525,8 +576,10 @@ private struct CommentThreadPage: View {
         .navigationTitle("Replies")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Close", systemImage: "xmark", action: onClose)
+            if placement != .inline {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Close", systemImage: "xmark", action: onClose)
+                }
             }
         }
     }

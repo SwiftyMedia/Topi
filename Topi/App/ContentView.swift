@@ -33,6 +33,8 @@ struct ContentView: View {
                 Tab(value: AppTab.shorts) {
                     YouTubeShortsView()
                         .environment(\.appTab, .shorts)
+                        // The red is for the tab bar only
+                        .tint(.primary)
                 } label: {
                     TabIcon(title: "Shorts", systemImage: "play.rectangle.on.rectangle")
                 }
@@ -64,7 +66,10 @@ struct ContentView: View {
                 .environment(\.appTab, .search)
             }
         }
-        .tint(.primary)
+        // Over Shorts the bar's glass flips light or dark with each video; only a colour reads on both
+        .tint(router.selectedTab == .shorts ? TopiTheme.accent : .primary)
+        // iPad: a top tab bar that opens into a sidebar; iPhone keeps its bottom bar
+        .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.never)
         .overlay {
             if playerManager.isExpanded && playerManager.currentVideo != nil {
@@ -97,6 +102,10 @@ struct ContentView: View {
         .environment(playerManager)
         .environment(router)
         .environment(notifications)
+        // For the keyboard shortcuts in the menu bar
+        .focusedSceneValue(\.topiPlayer, playerManager)
+        .focusedSceneValue(\.topiRouter, router)
+        .focusedSceneValue(\.topiSession, session)
         .task {
             applyTheme(settings.theme)
             playerManager.attach(session: session)
@@ -197,13 +206,17 @@ struct ContentView: View {
     }
 }
 
-/// A tab bar icon with its name kept for VoiceOver.
+/// A tab bar icon with its name kept for VoiceOver; the iPad's tab bar and sidebar show the name too
 private struct TabIcon: View {
     let title: LocalizedStringKey
     let systemImage: String
 
     var body: some View {
-        Image(systemName: systemImage)
-            .accessibilityLabel(Text(title))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            Label(title, systemImage: systemImage)
+        } else {
+            Image(systemName: systemImage)
+                .accessibilityLabel(Text(title))
+        }
     }
 }

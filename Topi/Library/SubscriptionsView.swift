@@ -113,14 +113,16 @@ struct SubscriptionsView: View {
                     }
                 }
 
-                ForEach(videos, id: \.videoId) { video in
-                    VideoRowView(video: video) {
-                        playerManager.playNow(video)
-                    }
-                    .dimmedIfWatched(video)
-                    .onAppear {
-                        if video.videoId == videos.last?.videoId {
-                            Task { await model.loadMore(using: session) }
+                VideoGrid {
+                    ForEach(videos, id: \.videoId) { video in
+                        VideoRowView(video: video) {
+                            playerManager.playNow(video)
+                        }
+                        .dimmedIfWatched(video)
+                        .onAppear {
+                            if video.videoId == videos.last?.videoId {
+                                Task { await model.loadMore(using: session) }
+                            }
                         }
                     }
                 }

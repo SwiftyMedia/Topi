@@ -29,8 +29,6 @@ struct ShortsListView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .shortsScreen()
-            .onAppear {
-                TopiOrientation.setPortrait()
-            }
+            .toolbarColorScheme(.dark, for: .tabBar)
     }
 }

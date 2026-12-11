@@ -26,6 +26,9 @@ struct TopiApp: App {
         WindowGroup {
             ContentView()
         }
+        .commands {
+            TopiCommands()
+        }
     }
 }
 

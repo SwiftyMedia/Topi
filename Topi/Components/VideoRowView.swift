@@ -26,6 +26,7 @@ struct VideoRowView: View {
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(AppRouter.self) private var router
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showPlaylistPicker = false
 
     private var channelAvatarURL: String? {
@@ -83,6 +84,7 @@ struct VideoRowView: View {
                     }
             }
             .buttonStyle(.plain)
+            .topiPointerLift(cornerRadius: TopiTheme.thumbRadius)
 
             HStack(alignment: .top, spacing: 12) {
                 if showsChannel {
@@ -123,6 +125,7 @@ struct VideoRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
+                .hoverEffect(.highlight)
 
                 menuButton
             }
@@ -135,7 +138,7 @@ struct VideoRowView: View {
         HStack(alignment: .top, spacing: 12) {
             Button(action: onSelect) {
                 thumbnail
-                    .frame(width: 160, height: 90)
+                    .frame(width: compactThumbWidth, height: compactThumbWidth * 9 / 16)
                     .overlay(alignment: .bottom) {
                         if !video.isLive {
                             WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
@@ -150,11 +153,12 @@ struct VideoRowView: View {
                     }
             }
             .buttonStyle(.plain)
+            .topiPointerLift(cornerRadius: TopiTheme.smallThumbRadius)
 
             Button(action: onSelect) {
                 VStack(alignment: .leading, spacing: 6) {
                     VideoTitleText(video: video)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: sizeClass == .regular ? 16 : 14, weight: .semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
@@ -179,9 +183,15 @@ struct VideoRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+            .hoverEffect(.highlight)
 
             menuButton
         }
+    }
+
+    /// A list row's thumbnail; on an iPad the row has room for one you can make out
+    private var compactThumbWidth: CGFloat {
+        sizeClass == .regular ? 280 : 160
     }
 
     private var menuButton: some View {
@@ -195,6 +205,7 @@ struct VideoRowView: View {
                 .frame(width: 28, height: 32)
                 .contentShape(Rectangle())
         }
+        .hoverEffect(.highlight)
         .padding(.trailing, -8)
         .accessibilityLabel("More actions")
     }

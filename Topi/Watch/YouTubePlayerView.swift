@@ -15,6 +15,7 @@ struct PersistentYouTubePlayerView: View {
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(AppRouter.self) private var router
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var settings = TopiSettings.shared
     @State private var showControls = true
     @State private var showVideoDetails = false
@@ -26,6 +27,8 @@ struct PersistentYouTubePlayerView: View {
     /// Comments or live chat, filling the page under the video
     @State private var openPanel: WatchPagePanel?
     @State private var commentsModel = CommentsViewModel()
+    /// Wide enough for the side column of related videos
+    @State private var isWide = false
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -37,6 +40,11 @@ struct PersistentYouTubePlayerView: View {
                 }
                 .onChange(of: video.videoId) {
                     openPanel = nil
+                }
+                .onChange(of: playerManager.wantsFullscreen, initial: true) { _, wants in
+                    guard wants else { return }
+                    playerManager.wantsFullscreen = false
+                    setFullscreen(true)
                 }
         }
     }
@@ -62,115 +70,36 @@ struct PersistentYouTubePlayerView: View {
     }
 
     private func portraitPlayer(video: YouTubeVideo) -> some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                PlayerVideoLayers(
-                    video: video,
-                    isActive: !playerManager.isFullscreen,
-                    showControls: $showControls,
-                    dragOffset: $dragOffset,
-                    isLocked: $isLocked,
-                    onCollapse: onCollapse,
-                    onSetFullscreen: setFullscreen
-                )
-                // Under fullscreen the controls would take its layout.
-                if !playerManager.isFullscreen {
-                    PlayerControlsLayer(
-                        video: video,
-                        showControls: $showControls,
-                        isLocked: $isLocked,
-                        fullscreenPanel: .constant(nil),
-                        onCollapse: onCollapse,
-                        onSetFullscreen: setFullscreen
-                    )
+        Group {
+            if isWide {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        playerBox(video: video)
+                        wideDetails(video: video)
+                    }
+                    Divider()
+                        .ignoresSafeArea(edges: .bottom)
+                    List {
+                        if playerManager.playlist != nil {
+                            PlaylistPanelSection()
+                        }
+                        upNextSections
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .frame(width: Self.sideColumnWidth)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    playerBox(video: video)
+                    detailsList(video: video, includesUpNext: true)
                 }
             }
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .clipped()
-            .background(Color.black.ignoresSafeArea(edges: .top))
-
-            List {
-                Section {
-                    videoInfoHeader(video: video)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 0, bottom: 16, trailing: 0))
-                        .listRowSeparator(.hidden)
-                }
-
-                if !playerManager.chapters.isEmpty {
-                    Section {
-                        chaptersRow
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
-                            .listRowSeparator(.hidden)
-                    }
-                }
-
-                if playerManager.playlist != nil {
-                    PlaylistPanelSection()
-                }
-
-                if playerManager.liveChat != nil {
-                    Section {
-                        LiveChatPreview(model: playerManager.liveChatModel) { open(.chat) }
-                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
-                            .listRowSeparator(.hidden)
-                    }
-                }
-
-                // While live, chat takes the place of comments; replays get both.
-                if !video.isLive || playerManager.liveChat == nil {
-                    Section {
-                        CommentsView(
-                            video: video,
-                            commentsContinuation: playerManager.commentsContinuation,
-                            model: commentsModel,
-                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil
-                        ) {
-                            open(.comments)
-                        }
-                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16))
-                        .listRowSeparator(.hidden)
-                    }
-                }
-
-                if !playerManager.queue.isEmpty {
-                    UpNextSection()
-                }
-
-                let relatedVideos = playerManager.visibleRelatedVideos
-                if !relatedVideos.isEmpty {
-                    Section {
-                        ForEach(relatedVideos, id: \.videoId) { related in
-                            VideoRowView(video: related) {
-                                playerManager.playNow(related)
-                            }
-                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: TopiTheme.feedSpacing, trailing: 0))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .onAppear {
-                                // Reaching the end loads the next batch.
-                                if related.videoId == relatedVideos.last?.videoId {
-                                    Task { await playerManager.loadMoreRelated() }
-                                }
-                            }
-                        }
-
-                        if playerManager.isLoadingMoreRelated {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                        }
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .accessibilityHidden(openPanel != nil)
-            .overlay {
-                panel(video: video)
-            }
+        }
+        .onGeometryChange(for: Bool.self) { geometry in
+            geometry.size.width >= Self.twoColumnWidth
+        } action: { wide in
+            isWide = wide
         }
         .background(TopiTheme.background.ignoresSafeArea())
         .offset(y: dragOffset)
@@ -198,6 +127,206 @@ private enum WatchPagePanel {
 }
 
 extension PersistentYouTubePlayerView {
+    /// From this width (iPad landscape, the larger iPad upright) related videos move into a column beside the video
+    private static let twoColumnWidth: CGFloat = 900
+    private static let sideColumnWidth: CGFloat = 380
+
+    private func playerBox(video: YouTubeVideo) -> some View {
+        ZStack {
+            Color.black
+            PlayerVideoLayers(
+                video: video,
+                isActive: !playerManager.isFullscreen,
+                showControls: $showControls,
+                dragOffset: $dragOffset,
+                isLocked: $isLocked,
+                onCollapse: onCollapse,
+                onSetFullscreen: setFullscreen
+            )
+            // Under fullscreen the controls would take its layout.
+            if !playerManager.isFullscreen {
+                PlayerControlsLayer(
+                    video: video,
+                    showControls: $showControls,
+                    isLocked: $isLocked,
+                    fullscreenPanel: .constant(nil),
+                    onCollapse: onCollapse,
+                    onSetFullscreen: setFullscreen
+                )
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipped()
+        .background(Color.black.ignoresSafeArea(edges: .top))
+    }
+
+    /// Title, channel, chapters, chat and comments; on a phone, Up Next and related videos follow
+    private func detailsList(video: YouTubeVideo, includesUpNext: Bool) -> some View {
+        List {
+            Section {
+                videoInfoHeader(video: video)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 0, bottom: 16, trailing: 0))
+                    .listRowSeparator(.hidden)
+            }
+
+            if !playerManager.chapters.isEmpty {
+                Section {
+                    chaptersRow
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            if includesUpNext, playerManager.playlist != nil {
+                PlaylistPanelSection()
+            }
+
+            if playerManager.liveChat != nil {
+                Section {
+                    LiveChatPreview(model: playerManager.liveChatModel) { open(.chat) }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+                        .listRowSeparator(.hidden)
+                }
+            }
+
+            if showsComments(video) {
+                Section {
+                    CommentsView(
+                        video: video,
+                        commentsContinuation: playerManager.commentsContinuation,
+                        model: commentsModel,
+                        disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil
+                    ) {
+                        open(.comments)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16))
+                    .listRowSeparator(.hidden)
+                }
+            }
+
+            if includesUpNext {
+                upNextSections
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .accessibilityHidden(openPanel != nil)
+        .overlay {
+            panel(video: video)
+        }
+    }
+
+    /// While live, chat takes the place of comments; replays get both
+    private func showsComments(_ video: YouTubeVideo) -> Bool {
+        !video.isLive || playerManager.liveChat == nil
+    }
+
+    /// Beside Up Next there's room to spare, so comments fill the column under the details and page in as it scrolls
+    @ViewBuilder
+    private func wideDetails(video: YouTubeVideo) -> some View {
+        if showsComments(video) {
+            CommentsSheetView(
+                videoId: video.videoId,
+                commentsContinuation: playerManager.commentsContinuation,
+                model: commentsModel,
+                placement: .inline,
+                disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil,
+                pageTop: AnyView(detailsTop(video: video))
+            )
+            .accessibilityHidden(openPanel != nil)
+            .overlay {
+                panel(video: video)
+            }
+        } else {
+            detailsList(video: video, includesUpNext: false)
+        }
+    }
+
+    /// Title, channel, actions, chapters and chat, spaced as the list's rows are
+    private func detailsTop(video: YouTubeVideo) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            videoInfoHeader(video: video)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+            if !playerManager.chapters.isEmpty {
+                chaptersRow
+                    .padding(.bottom, 12)
+            }
+            if playerManager.liveChat != nil {
+                LiveChatPreview(model: playerManager.liveChatModel) { open(.chat) }
+                    .padding(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The queue, then related videos, paging in as the end comes into view
+    @ViewBuilder
+    private var upNextSections: some View {
+        if !playerManager.queue.isEmpty {
+            UpNextSection()
+        }
+
+        let relatedVideos = playerManager.visibleRelatedVideos
+        if !relatedVideos.isEmpty {
+            Section {
+                if sizeClass == .regular, !isWide {
+                    relatedPairs(relatedVideos)
+                } else {
+                    ForEach(relatedVideos, id: \.videoId) { related in
+                        VideoRowView(video: related) {
+                            playerManager.playNow(related)
+                        }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: TopiTheme.feedSpacing, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .onAppear {
+                            // Reaching the end loads the next batch.
+                            if related.videoId == relatedVideos.last?.videoId {
+                                Task { await playerManager.loadMoreRelated() }
+                            }
+                        }
+                    }
+                }
+
+                if playerManager.isLoadingMoreRelated {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+            }
+        }
+    }
+
+    /// Two to a row on an upright iPad, so a thumbnail isn't the width of the screen
+    private func relatedPairs(_ videos: [YouTubeVideo]) -> some View {
+        let pairs = stride(from: 0, to: videos.count, by: 2).map { Array(videos[$0..<min($0 + 2, videos.count)]) }
+        return ForEach(pairs, id: \.first?.videoId) { pair in
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(pair, id: \.videoId) { related in
+                    VideoRowView(video: related) {
+                        playerManager.playNow(related)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                if pair.count == 1 {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                }
+            }
+            .padding(.horizontal, TopiTheme.pagePadding / 2)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: TopiTheme.feedSpacing, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .onAppear {
+                if pair.last?.videoId == videos.last?.videoId {
+                    Task { await playerManager.loadMoreRelated() }
+                }
+            }
+        }
+    }
+
     private func open(_ panel: WatchPagePanel) {
         withAnimation(.snappy) { openPanel = panel }
     }
@@ -518,13 +647,5 @@ enum TopiOrientation {
 
     static var normal: UIInterfaceOrientationMask {
         UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
-    }
-
-    /// Turns an iPad upright (Shorts); an iPhone is upright already.
-    static func setPortrait() {
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first else { return }
-        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
     }
 }

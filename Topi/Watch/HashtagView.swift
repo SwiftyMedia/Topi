@@ -37,11 +37,13 @@ struct HashtagView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header(page)
-                    ForEach(FeedPreferences.visible(page.videos), id: \.videoId) { video in
-                        VideoRowView(video: video) {
-                            playerManager.playNow(video)
+                    VideoGrid(spacing: 0) {
+                        ForEach(FeedPreferences.visible(page.videos), id: \.videoId) { video in
+                            VideoRowView(video: video) {
+                                playerManager.playNow(video)
+                            }
+                            .dimmedIfWatched(video)
                         }
-                        .dimmedIfWatched(video)
                     }
                     if let continuation = page.continuation {
                         // Pages from the end of the list, so it keeps going when filters hide a page's last rows

@@ -15,6 +15,8 @@ enum WatchPanelPlacement {
     case beside
     /// In a system sheet, which brings its own grabber
     case sheet
+    /// Always open on a wide watch page, scrolling on from the video's details; nothing to close
+    case inline
 }
 
 /// Panel header: grabber, title and count, close button, then extras like sort chips
@@ -47,7 +49,9 @@ struct WatchPanelHeader<Accessory: View>: View {
                     }
                 }
                 Spacer(minLength: 8)
-                PanelCloseButton(action: onClose)
+                if placement != .inline {
+                    PanelCloseButton(action: onClose)
+                }
             }
             .padding(.horizontal, TopiTheme.pagePadding)
             .padding(.top, topPadding)
@@ -68,6 +72,7 @@ struct WatchPanelHeader<Accessory: View>: View {
         case .underVideo: 10
         case .beside: 14
         case .sheet: 22
+        case .inline: 8
         }
     }
 

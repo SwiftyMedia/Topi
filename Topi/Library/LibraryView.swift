@@ -22,6 +22,7 @@ struct LibraryView: View {
     @State private var loadedForState: YouTubeAccountSession.State?
     @State private var isConfirmingSignOut = false
     @State private var isSigningOut = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private let tileColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
@@ -79,24 +80,20 @@ struct LibraryView: View {
     private var library: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                accountCard
-                    .padding(.horizontal, TopiTheme.pagePadding)
-
-                LazyVGrid(columns: tileColumns, spacing: 10) {
-                    NavigationLink(value: PlaylistRoute(
-                        playlistId: YouTubeFeeds.watchLaterPlaylistId,
-                        title: "Watch later"
-                    )) {
-                        LibraryTile(title: "Watch later", systemImage: "clock.fill", tint: .orange)
+                // A wide screen fits the account and the three lists in one row, not a card stretched across it
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        accountCard
+                            .frame(width: 300)
+                        tiles
                     }
-                    NavigationLink(value: LibraryRoute.likes) {
-                        LibraryTile(title: "Liked", systemImage: "hand.thumbsup.fill", tint: TopiTheme.accent)
-                    }
-                    NavigationLink(value: LibraryRoute.playlists) {
-                        LibraryTile(title: "Playlists", systemImage: "music.note.list", tint: .blue)
+                    VStack(spacing: 28) {
+                        accountCard
+                        LazyVGrid(columns: tileColumns, spacing: 10) {
+                            tiles
+                        }
                     }
                 }
-                .buttonStyle(.plain)
                 .padding(.horizontal, TopiTheme.pagePadding)
 
                 carousel(
@@ -123,6 +120,22 @@ struct LibraryView: View {
             .padding(.bottom, 32)
         }
         .scrollIndicators(.hidden)
+        // Here, not on the card: the card is built twice above
+        .confirmationDialog(
+            "Sign out of YouTube?",
+            isPresented: $isConfirmingSignOut,
+            titleVisibility: .visible
+        ) {
+            Button("Sign Out", role: .destructive) {
+                Task {
+                    isSigningOut = true
+                    await session.signOut()
+                    isSigningOut = false
+                }
+            }
+        } message: {
+            Text("Your local watch history stays on this device.")
+        }
         .refreshable {
             guard session.isSignedIn else { return }
             async let h: () = model.refreshHistory(using: session)
@@ -168,21 +181,25 @@ struct LibraryView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .topiGlassCard()
-        .confirmationDialog(
-            "Sign out of YouTube?",
-            isPresented: $isConfirmingSignOut,
-            titleVisibility: .visible
-        ) {
-            Button("Sign Out", role: .destructive) {
-                Task {
-                    isSigningOut = true
-                    await session.signOut()
-                    isSigningOut = false
-                }
+    }
+
+    @ViewBuilder
+    private var tiles: some View {
+        Group {
+            NavigationLink(value: PlaylistRoute(
+                playlistId: YouTubeFeeds.watchLaterPlaylistId,
+                title: "Watch later"
+            )) {
+                LibraryTile(title: "Watch later", systemImage: "clock.fill", tint: .orange)
             }
-        } message: {
-            Text("Your local watch history stays on this device.")
+            NavigationLink(value: LibraryRoute.likes) {
+                LibraryTile(title: "Liked", systemImage: "hand.thumbsup.fill", tint: TopiTheme.accent)
+            }
+            NavigationLink(value: LibraryRoute.playlists) {
+                LibraryTile(title: "Playlists", systemImage: "music.note.list", tint: .blue)
+            }
         }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -224,7 +241,7 @@ struct LibraryView: View {
                             Button {
                                 onPlay(video)
                             } label: {
-                                CarouselVideoCard(video: video)
+                                CarouselVideoCard(video: video, width: sizeClass == .regular ? 240 : 168)
                             }
                             .buttonStyle(.plain)
                         }
@@ -237,14 +254,19 @@ struct LibraryView: View {
     }
 }
 
-/// A big tap target for one of the library's lists.
+/// A big tap target for one of the library's lists; on an iPad the icon sits beside the name, so the tile isn't mostly empty
 private struct LibraryTile: View {
     let title: String
     let systemImage: String
     let tint: Color
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let layout = sizeClass == .regular
+            ? AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        layout {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
@@ -259,6 +281,7 @@ private struct LibraryTile: View {
         .padding(12)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .topiGlassCard(interactive: true)
+        .topiPointerLift(cornerRadius: 16)
     }
 }
 
@@ -355,13 +378,15 @@ struct HistoryListView: View {
                             }
                         }
 
-                        ForEach(items, id: \.videoId) { video in
-                            VideoRowView(video: video) {
-                                onPlayVideo(video)
-                            }
-                            .onAppear {
-                                if video.videoId == items.last?.videoId {
-                                    Task { await model.loadMoreHistory(using: session) }
+                        VideoGrid {
+                            ForEach(items, id: \.videoId) { video in
+                                VideoRowView(video: video) {
+                                    onPlayVideo(video)
+                                }
+                                .onAppear {
+                                    if video.videoId == items.last?.videoId {
+                                        Task { await model.loadMoreHistory(using: session) }
+                                    }
                                 }
                             }
                         }

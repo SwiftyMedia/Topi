@@ -18,7 +18,11 @@ struct PlaylistsView: View {
     @State private var isLoading = false
     @State private var loadError: String?
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 2)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var columns: [GridItem] {
+        TopiLayout.tileColumns(compact: 2, minimum: 200, spacing: 14, sizeClass: sizeClass)
+    }
 
     var body: some View {
         Group {
@@ -148,6 +152,7 @@ private struct PlaylistCard: View {
                     )
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .topiPointerLift(cornerRadius: 12)
                 .overlay(alignment: .bottomTrailing) {
                     if let count = countNumber {
                         Label(count, systemImage: "list.bullet")

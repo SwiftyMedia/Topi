@@ -58,6 +58,9 @@ struct PlaylistPage: View {
                 }
             }
             .padding(.bottom, 24)
+            // A list of rows, centred in a wide window like search
+            .frame(maxWidth: TopiLayout.readableWidth)
+            .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .background(TopiTheme.background.ignoresSafeArea())

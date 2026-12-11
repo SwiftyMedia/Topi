@@ -26,7 +26,7 @@ struct FloatingMiniPlayer: View {
     /// Dragged this far into the tab bar, letting go closes it
     private static let closeDistance: CGFloat = 44
 
-    private static let cardWidth: CGFloat = 208
+    private static let cardWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 320 : 208
     /// Space the floating tab bar takes up from the screen's bottom edge;
     /// keeps the mini player fully above it no matter where it's dragged.
     /// Sized generously so the card never overlaps the bar.
@@ -94,10 +94,11 @@ struct FloatingMiniPlayer: View {
         }
     }
 
-    /// Starts centered horizontally, just above the tab bar.
+    /// Starts centered horizontally, just above the tab bar; on an iPad, whose tab bar is at the top, in the trailing corner like Picture in Picture
     private func defaultCenter(in geo: GeometryProxy) -> CGPoint {
-        CGPoint(
-            x: geo.size.width / 2,
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        return CGPoint(
+            x: isPad ? geo.size.width - geo.safeAreaInsets.trailing - Self.cardWidth / 2 - 16 : geo.size.width / 2,
             y: geo.size.height - bottomReserved(in: geo) - cardHeight / 2 - 10
         )
     }

@@ -287,14 +287,16 @@ struct ChannelView: View {
     }
 
     private func videoRows(_ videos: [YouTubeVideo], onReachEnd: @escaping () -> Void) -> some View {
-        ForEach(videos, id: \.videoId) { video in
-            VideoRowView(video: video, showsChannel: false) {
-                playerManager.playNow(video)
-            }
-            .padding(.top, 12)
-            .onAppear {
-                if video.videoId == videos.last?.videoId {
-                    onReachEnd()
+        VideoGrid(spacing: 0) {
+            ForEach(videos, id: \.videoId) { video in
+                VideoRowView(video: video, showsChannel: false) {
+                    playerManager.playNow(video)
+                }
+                .padding(.top, 12)
+                .onAppear {
+                    if video.videoId == videos.last?.videoId {
+                        onReachEnd()
+                    }
                 }
             }
         }
@@ -404,7 +406,11 @@ private struct ChannelShortsGrid: View {
     let videos: [YouTubeVideo]
     let onReachEnd: () -> Void
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var columns: [GridItem] {
+        TopiLayout.tileColumns(compact: 3, minimum: 140, spacing: 4, sizeClass: sizeClass)
+    }
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 4) {

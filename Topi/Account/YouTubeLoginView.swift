@@ -78,14 +78,16 @@ struct YouTubeLoginView: View {
                     .padding(.top, 60)
                 }
 
-                ForEach(videos, id: \.videoId) { video in
-                    VideoRowView(video: video) {
-                        playerManager.playNow(video)
-                    }
-                    .dimmedIfWatched(video)
-                    .onAppear {
-                        if video.videoId == videos.last?.videoId {
-                            Task { await model.loadMoreHome(using: session) }
+                VideoGrid {
+                    ForEach(videos, id: \.videoId) { video in
+                        VideoRowView(video: video) {
+                            playerManager.playNow(video)
+                        }
+                        .dimmedIfWatched(video)
+                        .onAppear {
+                            if video.videoId == videos.last?.videoId {
+                                Task { await model.loadMoreHome(using: session) }
+                            }
                         }
                     }
                 }

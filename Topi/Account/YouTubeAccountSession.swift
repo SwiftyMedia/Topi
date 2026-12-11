@@ -377,6 +377,14 @@ final class YouTubeAccountSession {
         }
     }
 
+    /// Subscribes without ever toggling off, for imports; true when the channel ends up subscribed
+    func subscribe(to channelId: String, details: ChannelSubscriptionInfo? = nil) async -> Bool {
+        guard isSignedIn, !channelId.isEmpty else { return false }
+        if isSubscribed(channelId) { return true }
+        await toggleSubscription(for: channelId, details: details)
+        return isSubscribed(channelId)
+    }
+
     // MARK: - Notification preferences
 
     /// YouTube's default for new subscriptions is Personalized.
