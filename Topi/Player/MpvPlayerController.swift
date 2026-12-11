@@ -95,6 +95,8 @@ final class MpvPlayerController {
     /// Called when playback reaches the end of the file (reason `eof`).
     /// `stop()` and track switches report other reasons and don't fire this.
     var onPlaybackEnded: (() -> Void)?
+    /// Called when mpv couldn't open the stream or lost it (reason `error`); true once it had loaded
+    var onPlaybackFailed: ((_ hadLoaded: Bool) -> Void)?
 
     /// Has the video instead of mpv while set: the controls go to it, the
     /// state and position come from it, and mpv waits paused.
@@ -531,10 +533,12 @@ extension MpvPlayerController {
                 }
             case MPV_EVENT_END_FILE:
                 var reachedEnd = false
+                var failed = false
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
                     let reason = data.pointee.reason.rawValue
                     let error = data.pointee.error
                     reachedEnd = reason == MPV_END_FILE_REASON_EOF.rawValue
+                    failed = reason == MPV_END_FILE_REASON_ERROR.rawValue
                     if reason != MPV_END_FILE_REASON_EOF.rawValue && error != 0 {
                         let errorText = String(cString: mpv_error_string(error))
                         TopiLog.player.error(
@@ -542,10 +546,13 @@ extension MpvPlayerController {
                         )
                     }
                 }
+                let hadLoaded = hasLoadedFile
                 hasLoadedFile = false
                 state = .idle
                 if reachedEnd {
                     onPlaybackEnded?()
+                } else if failed {
+                    onPlaybackFailed?(hadLoaded)
                 }
             case MPV_EVENT_LOG_MESSAGE:
                 if let data = event.pointee.data?.assumingMemoryBound(to: mpv_event_log_message.self) {

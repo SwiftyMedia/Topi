@@ -31,6 +31,8 @@ final class TopiPlayerManager {
     private(set) var commentsContinuation: String?
     private(set) var likeCountText: String?
     private(set) var isLoadingStream = false
+    /// Set once a stream that wouldn't play was resolved again, so a second failure shows the error
+    private var hasRetriedStream = false
     private(set) var streamError: String?
     private(set) var streamTarget: String?
     private(set) var captionTracks: [YouTubeCaptionTrack] = []
@@ -313,6 +315,7 @@ final class TopiPlayerManager {
         sponsorSegments = []
         skippedSegmentIDs = []
         furthestPlayedPosition = 0
+        hasRetriedStream = false
 
         session?.recordWatch(video)
 
@@ -335,6 +338,30 @@ final class TopiPlayerManager {
         }
         player.onPlaybackEnded = { [weak self] in
             self?.autoplayNextIfNeeded()
+        }
+        player.onPlaybackFailed = { [weak self] hadLoaded in
+            self?.recoverFromStreamFailure(of: video, hadLoaded: hadLoaded)
+        }
+    }
+
+    /// mpv couldn't open the stream or lost it: tells SwiftyTube, so it checks
+    /// that client's URLs again, and resolves once more from where it was
+    private func recoverFromStreamFailure(of video: YouTubeVideo, hadLoaded: Bool) {
+        guard currentVideo?.videoId == video.videoId, !isLoadingStream else { return }
+        guard !hasRetriedStream else {
+            streamError = "This video couldn’t be played right now."
+            return
+        }
+        hasRetriedStream = true
+        if hadLoaded, !video.isLive, player.positionSeconds > 0 {
+            resumePosition = player.positionSeconds
+        }
+        TopiLog.player.notice("Stream failed to open or mid-play, resolving \(video.videoId, privacy: .public) again")
+        let client = session?.client ?? InnerTubeClient(config: .youtube)
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            await StreamFallback.streamFailed(videoId: video.videoId, using: client)
+            await self?.resolveAndPlay(video: video, forceRefresh: true)
         }
     }
 

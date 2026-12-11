@@ -92,7 +92,7 @@ private final class LandscapePlayerController: UIHostingController<AnyView> {
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
         if isPad, let current = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
-            .first?.interfaceOrientation, current != .unknown {
+            .first?.effectiveGeometry.interfaceOrientation, current != .unknown {
             return current
         }
         return UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight

@@ -8,13 +8,14 @@
 import Foundation
 
 /// A channel read from a subscriptions file
-struct TransferredChannel: Identifiable, Hashable {
+nonisolated struct TransferredChannel: Identifiable, Hashable {
     let id: String
     var title: String?
 }
 
 /// Reads and writes subscription lists: Google Takeout CSV, NewPipe and FreeTube exports, or anything listing channel links
-enum SubscriptionTransfer {
+/// Plain data work, so it runs anywhere rather than on the main actor
+nonisolated enum SubscriptionTransfer {
     enum Format: String, CaseIterable, Identifiable {
         case takeoutCSV
         case newPipe

@@ -40,6 +40,8 @@ enum YouTubeStreamTarget {
         )
         request.options.videoQuality = quality
         request.options.preferVideo = true
+        // Checks a client's URLs once per 10 minutes; a stream mpv can't open is reported and resolved again
+        request.policy.trustRecentlyValidatedClients = true
 
         var providers = StreamResolveProviders.live
         providers.poTokenProvider = { id in
