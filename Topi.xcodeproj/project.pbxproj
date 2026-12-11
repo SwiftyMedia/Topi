@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176130BACAC100D2948E /* SwiftyTube */; };
-		1406177330BACB4E00D2948E /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176230BACAC100D2948E /* MPVKit */; };
+		1406177330BACB4E00D2948E /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176230BACAC100D2948E /* MPVKit-GPL */; };
 		14061783310CA00000D2948E /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = 14061781310CA00000D2948E /* Nuke */; };
 		14061784310CA00000D2948E /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 14061782310CA00000D2948E /* NukeUI */; };
 /* End PBXBuildFile section */
@@ -30,7 +30,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				1406177330BACB4E00D2948E /* MPVKit in Frameworks */,
+				1406177330BACB4E00D2948E /* MPVKit-GPL in Frameworks */,
 				1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */,
 				14061783310CA00000D2948E /* Nuke in Frameworks */,
 				14061784310CA00000D2948E /* NukeUI in Frameworks */,
@@ -76,7 +76,7 @@
 			);
 			name = Topi;
 			packageProductDependencies = (
-				1406176230BACAC100D2948E /* MPVKit */,
+				1406176230BACAC100D2948E /* MPVKit-GPL */,
 				1406176130BACAC100D2948E /* SwiftyTube */,
 				14061781310CA00000D2948E /* Nuke */,
 				14061782310CA00000D2948E /* NukeUI */,
@@ -111,7 +111,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */,
-				1406176030BACAC100D2948E /* XCRemoteSwiftPackageReference "SwiftyTube" */,
+				1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */,
 				14061780310CA00000D2948E /* XCRemoteSwiftPackageReference "Nuke" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -356,21 +356,20 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		1406176030BACAC100D2948E /* XCRemoteSwiftPackageReference "SwiftyTube" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/SwiftyMedia/SwiftyTube.git";
-			requirement = {
-				kind = exactVersion;
-				version = 0.1.2;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../SwiftyTube;
 		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
 		1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			repositoryURL = "https://github.com/streamyfin/MPVKit.git";
 			requirement = {
-				branch = main;
-				kind = branch;
+				kind = exactVersion;
+				version = "0.41.0-av5";
 			};
 		};
 		14061780310CA00000D2948E /* XCRemoteSwiftPackageReference "Nuke" */ = {
@@ -386,13 +385,13 @@
 /* Begin XCSwiftPackageProductDependency section */
 		1406176130BACAC100D2948E /* SwiftyTube */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 1406176030BACAC100D2948E /* XCRemoteSwiftPackageReference "SwiftyTube" */;
+			package = 1406176030BACAC100D2948E /* XCLocalSwiftPackageReference "../SwiftyTube" */;
 			productName = SwiftyTube;
 		};
-		1406176230BACAC100D2948E /* MPVKit */ = {
+		1406176230BACAC100D2948E /* MPVKit-GPL */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */;
-			productName = MPVKit;
+			productName = "MPVKit-GPL";
 		};
 		14061781310CA00000D2948E /* Nuke */ = {
 			isa = XCSwiftPackageProductDependency;

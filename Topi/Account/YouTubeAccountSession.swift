@@ -42,6 +42,9 @@ struct ChannelSubscriptionInfo: Codable, Sendable, Hashable {
 @MainActor
 @Observable
 final class YouTubeAccountSession {
+    /// The app's one session, which notification taps and checks reach too
+    static let shared = YouTubeAccountSession()
+
     enum State: Equatable {
         case loading
         case signedOut
@@ -109,6 +112,11 @@ final class YouTubeAccountSession {
     var account: AccountInfo? {
         if case .signedIn(let info) = state { return info }
         return nil
+    }
+
+    /// Tells signed-in accounts apart: the channel id, else the email, handle or name
+    var accountId: String? {
+        account.map { $0.channelId ?? $0.email ?? $0.channelHandle ?? $0.name }
     }
 
     func loadSavedSessionIfNeeded() async {
@@ -250,6 +258,7 @@ final class YouTubeAccountSession {
     /// Video rows carry the channel title/avatar used by the subscriptions
     /// screen; existing details are kept when a row lacks them.
     func markSubscribedChannels(_ videos: [YouTubeVideo]) {
+        guard isSignedIn else { return }
         var changed = false
         for video in videos {
             guard let channelId = video.channelId, !channelId.isEmpty else { continue }
@@ -265,6 +274,25 @@ final class YouTubeAccountSession {
                     channelSubscriptions[channelId] = merged
                     changed = true
                 }
+            }
+        }
+        if changed { persistSubscribedChannels() }
+    }
+
+    /// Marks channels from the full list as subscribed; only adds, since a missing one isn't unsubscribed
+    func markSubscribedChannels(_ channels: [YouTubeChannel]) {
+        guard isSignedIn else { return }
+        var changed = false
+        for channel in channels {
+            guard let channelId = channel.channelId, !channelId.isEmpty else { continue }
+            var info = channelSubscriptions[channelId] ?? ChannelSubscriptionInfo()
+            let before = channelSubscriptions[channelId]
+            info.title = info.title ?? channel.title
+            info.thumbnailURL = info.thumbnailURL ?? channel.thumbnailURL
+            info.handle = info.handle ?? channel.handle
+            if info != before {
+                channelSubscriptions[channelId] = info
+                changed = true
             }
         }
         if changed { persistSubscribedChannels() }

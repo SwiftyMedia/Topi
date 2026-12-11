@@ -25,19 +25,13 @@ struct YouTubeShortsView: View {
                     ProgressView()
                         .tint(.white)
                 } else if model.videoIds.isEmpty, let errorMessage = model.errorMessage {
-                    ContentUnavailableView {
-                        Label("Couldn’t load Shorts", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(errorMessage)
-                    } actions: {
-                        Button("Try Again") {
-                            Task { await model.load(using: session.client) }
-                        }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(TopiTheme.onChipSelected)
-                        .padding(.horizontal, 20)
-                        .frame(height: TopiTheme.pillHeight)
-                        .background(TopiTheme.chipSelected, in: Capsule())
+                    TopiMessageView(
+                        title: "Couldn’t load Shorts",
+                        systemImage: "wifi.exclamationmark",
+                        message: errorMessage,
+                        actionTitle: "Try Again"
+                    ) {
+                        Task { await model.load(using: session.client) }
                     }
                 } else {
                     ShortsPager(model: model, selectedIndex: $selectedIndex)
@@ -117,7 +111,7 @@ struct ShortsPager: View {
     var body: some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
-                ForEach(Array(model.videoIds.enumerated()), id: \.element) { index, videoId in
+                ForEach(Array(model.visibleVideoIds.enumerated()), id: \.element) { index, videoId in
                     shortPage(index: index, videoId: videoId)
                         .containerRelativeFrame(.vertical)
                         .id(index)
@@ -145,8 +139,17 @@ struct ShortsPager: View {
         .onAppear { isOnScreen = true }
         .onDisappear { isOnScreen = false }
         .onChange(of: selectedIndex) { _, index in
-            if let index, index > model.videoIds.count - 4 {
+            if let index, index > model.visibleVideoIds.count - 4 {
                 Task { await model.loadMore(using: session.client) }
+            }
+        }
+        .onChange(of: model.visibleVideoIds) { old, new in
+            // Blocking a channel shifts the pages; stay on the same Short, or the next one still shown
+            guard let index = selectedIndex, old.indices.contains(index) else { return }
+            let kept = Set(new)
+            if let videoId = old[index...].first(where: kept.contains),
+               let newIndex = new.firstIndex(of: videoId), newIndex != index {
+                selectedIndex = newIndex
             }
         }
     }
@@ -185,8 +188,10 @@ private struct ShortsPageView: View {
     let wantsInfo: Bool
 
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
 
-    @State private var player = MpvPlayerController()
+    /// Made when the stream is ready: a default value would build a throwaway player on every re-init
+    @State private var player: MpvPlayerController?
     @State private var streamModel: YouTubePlayerModel
     @State private var info: ShortInfo?
     @State private var loadedTarget: String?
@@ -215,10 +220,8 @@ private struct ShortsPageView: View {
         ZStack {
             Color.black
 
-            // Only the visible page renders: each MpvPlayerView runs a 60fps
-            // display link, so preloaded neighbours would burn GPU/CPU while
-            // offscreen. Their mpv instance stays loaded and paused.
-            if playing, streamModel.streamTarget != nil {
+            // Only the visible page shows its video; preloaded neighbours stay loaded and paused
+            if playing, streamModel.streamTarget != nil, let player {
                 MpvPlayerView(controller: player)
                     .allowsHitTesting(false)
             } else if streamModel.streamTarget == nil {
@@ -232,7 +235,7 @@ private struct ShortsPageView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { togglePlayPause() }
 
-            if playing, case .paused = player.state {
+            if playing, case .paused = player?.state {
                 Image(systemName: "play.fill")
                     .font(.system(size: 72))
                     .foregroundStyle(.white.opacity(0.7))
@@ -266,10 +269,12 @@ private struct ShortsPageView: View {
                 }
             }
 
-            VStack {
-                Spacer()
-                ShortsProgressBar(player: player)
-                    .padding(.bottom, 4)
+            if let player {
+                VStack {
+                    Spacer()
+                    ShortsProgressBar(player: player)
+                        .padding(.bottom, 4)
+                }
             }
         }
         // Stream resolution is cheap now (one /player call); metadata is a
@@ -299,7 +304,7 @@ private struct ShortsPageView: View {
         }
         .onChange(of: playing) { _, _ in syncPlayback() }
         .onChange(of: streamModel.streamTarget) { _, _ in syncPlayback() }
-        .onChange(of: player.state) { _, state in
+        .onChange(of: player?.state) { _, state in
             if case .failed = state {
                 Task { await streamModel.retry(using: session.client) }
             }
@@ -337,9 +342,17 @@ private struct ShortsPageView: View {
 
     private func syncPlayback() {
         guard let target = streamModel.streamTarget else { return }
+        let player: MpvPlayerController
+        if let existing = self.player {
+            player = existing
+        } else {
+            player = MpvPlayerController()
+            self.player = player
+        }
         player.setLooping(true)
         if loadedTarget != target {
             loadedTarget = target
+            player.setVolumeGain(TopiSettings.shared.volumeGain(forLoudnessDb: streamModel.loudnessDb))
             if !playing {
                 // Preload neighbours paused: mpv's pause flag persists across loadfile.
                 player.pause()
@@ -356,7 +369,8 @@ private struct ShortsPageView: View {
     }
 
     private func togglePlayPause() {
-        if case .playing = player.state {
+        guard let player else { return }
+        if player.state.isPlaying {
             player.pause()
         } else {
             player.resume()
@@ -447,7 +461,11 @@ private struct ShortsPageView: View {
             }
 
             // The same icon as the fullscreen player's chat button.
-            railAction(icon: "bubble.left.and.bubble.right", label: "Comments") {
+            railAction(
+                icon: "bubble.left.and.bubble.right",
+                label: info?.commentCountText ?? "Comments",
+                accessibilityLabel: "Comments"
+            ) {
                 showComments = true
             }
 
@@ -458,15 +476,27 @@ private struct ShortsPageView: View {
 
             Menu {
                 Button {
-                    player.resume()
+                    player?.resume()
                 } label: {
                     Label("Play", systemImage: "play.fill")
+                }
+                // The full player: a seek bar, speed, captions and the queue
+                Button {
+                    player?.pause()
+                    playerManager.playNow(stubVideo)
+                } label: {
+                    Label("Open as Video", systemImage: "play.rectangle")
                 }
                 Button {
                     Task { await session.toggleLike(for: stubVideo) }
                 } label: {
                     let liked = session.isLiked(videoId)
                     Label(liked ? "Remove Like" : "Like", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+                Section {
+                    BlockChannelButton(channelId: stubVideo.channelId, name: stubVideo.channelTitle) {
+                        player?.pause()
+                    }
                 }
             } label: {
                 railLabel(icon: "ellipsis", label: "")

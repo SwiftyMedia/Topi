@@ -197,3 +197,43 @@ struct AppearanceSettingsPage: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
+
+/// DeArrow's crowdsourced titles and thumbnails
+struct DeArrowSettingsPage: View {
+    @State private var settings = TopiSettings.shared
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Better Titles", isOn: $settings.deArrowOn)
+            } footer: {
+                Text(
+                    "Replaces clickbait titles with ones DeArrow's users wrote. The original is still in a video's details. "
+                        + "Titles are looked up by part of a hash of each video's id; thumbnails are fetched with the id itself."
+                )
+            }
+
+            Section {
+                Toggle("Title Case", isOn: $settings.deArrowTitleCase)
+            } footer: {
+                Text("Formats every title the way DeArrow's extension does: in Title Case, without emoji or a trailing \"!!!\".")
+            }
+            .disabled(!settings.deArrowOn)
+
+            Section {
+                Toggle("Better Thumbnails", isOn: $settings.deArrowThumbnails)
+                Toggle("Random Frames", isOn: $settings.deArrowRandomFrames)
+                    .disabled(!settings.deArrowThumbnails)
+            } footer: {
+                Text(
+                    "Shows a frame from the video that DeArrow's users picked. Where they haven't picked one, "
+                        + "Random Frames shows one from a random point, like DeArrow's extension. "
+                        + "YouTube's thumbnail stays until DeArrow has that frame ready."
+                )
+            }
+            .disabled(!settings.deArrowOn)
+        }
+        .navigationTitle("DeArrow")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

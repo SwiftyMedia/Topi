@@ -59,6 +59,14 @@ final class PlaybackProgressStore {
         persist(videoId)
     }
 
+    /// Kept as 0 so YouTube's own progress doesn't count it as watched again
+    func markUnwatched(_ videoId: String) {
+        guard progress[videoId] != nil || fractions[videoId] != 0 else { return }
+        progress.removeValue(forKey: videoId)
+        fractions[videoId] = 0
+        persist(videoId)
+    }
+
     func remove(for videoId: String) {
         let hadPosition = progress.removeValue(forKey: videoId) != nil
         let hadFraction = fractions.removeValue(forKey: videoId) != nil

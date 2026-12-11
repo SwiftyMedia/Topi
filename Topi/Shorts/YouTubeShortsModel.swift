@@ -15,6 +15,8 @@ import SwiftyTube
 struct ShortInfo {
     var video: YouTubeVideo
     var commentsContinuation: String?
+    /// "1.2K", from `/next`
+    var commentCountText: String?
     /// True once `/next` filled in the avatar and comments token.
     var isComplete: Bool
 }
@@ -109,6 +111,7 @@ final class YouTubeShortsModel {
             let info = ShortInfo(
                 video: video,
                 commentsContinuation: watch.commentsContinuation,
+                commentCountText: watch.commentCountText,
                 isComplete: true
             )
             infos[videoId] = info
@@ -119,6 +122,15 @@ final class YouTubeShortsModel {
             }
             TopiLog.shorts.error("Short info failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return cachedInfo(for: videoId)
+        }
+    }
+
+    /// `videoIds` without Shorts from blocked channels or words; ones not described yet stay until they are
+    var visibleVideoIds: [String] {
+        let filter = ContentFilter.shared
+        return videoIds.filter { videoId in
+            guard let video = infos[videoId]?.video ?? prefetched[videoId] else { return true }
+            return !filter.hides(video)
         }
     }
 

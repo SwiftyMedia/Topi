@@ -12,26 +12,16 @@ import OSLog
 import SwiftUI
 import UIKit
 
-/// Plays the current video with AVPlayer where mpv can't: in picture in
-/// picture and on an AirPlay screen. mpv draws with OpenGL, which neither
-/// supports, so AVPlayer takes over at the same spot with the video's HLS
-/// stream and hands back when done. Meanwhile `MpvPlayerController`
-/// forwards its controls here (see `PlaybackStandIn`).
+/// Plays the HLS stream on an AirPlay screen, which mpv can only send sound to; controls are forwarded here
 @MainActor
 @Observable
-final class AVHandoffPlayer: NSObject, PlaybackStandIn {
-    enum Purpose: Equatable {
-        case pictureInPicture
-        case airPlay
-    }
-
-    /// Why AVPlayer has the video; nil while mpv does.
-    var purpose: Purpose?
-    /// What it's getting the stream ready for, before taking over.
-    var preparing: Purpose?
+final class AVHandoffPlayer: PlaybackStandIn {
+    /// AVPlayer has the video for AirPlay; false while mpv does
+    var isActive = false
+    /// Getting the stream ready, before taking over
+    var isPreparing = false
     /// The video whose stream is loaded.
     private(set) var videoId: String?
-    private(set) var isPictureInPictureActive = false
     /// The video is showing on an AirPlay screen instead of this one.
     private(set) var isExternalPlaybackActive = false
     /// The AirPlay device's name while the video is on it.
@@ -39,14 +29,6 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
     private(set) var state: MpvPlaybackState = .idle
     private(set) var positionSeconds: Double = 0
     private(set) var durationSeconds: Double = 0
-
-    var isActive: Bool { purpose != nil }
-
-    var isPreparing: Bool { preparing != nil }
-
-    var supportsPictureInPicture: Bool {
-        AVPictureInPictureController.isPictureInPictureSupported()
-    }
 
     var isPlaying: Bool {
         player.timeControlStatus != .paused
@@ -58,35 +40,20 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         return seconds.isFinite ? seconds : positionSeconds
     }
 
-    /// Picture in picture is available and the video isn't on an AirPlay
-    /// screen (which rules it out).
-    var canStartPictureInPicture: Bool {
-        supportsPictureInPicture && !isExternalPlaybackActive
-    }
-
     @ObservationIgnored var onPlaybackEnded: (() -> Void)?
     /// The stream stopped working; mpv should take over.
     @ObservationIgnored var onFailure: (() -> Void)?
-    /// Picture in picture closed. `restored`: through its button back to
-    /// the app, rather than its close button.
-    @ObservationIgnored var onPictureInPictureEnded: ((_ restored: Bool) -> Void)?
-    /// The picture-in-picture window's return button: show the player.
-    @ObservationIgnored var onRestoreUserInterface: (() -> Void)?
 
     @ObservationIgnored let player = AVPlayer()
-    /// One for the app's lifetime, moved into whichever player view is on
-    /// screen, so picture in picture keeps its source layer.
+    /// One for the app's lifetime, moved into whichever player view is on screen
     @ObservationIgnored let videoView = PlayerLayerView()
-    @ObservationIgnored private var pictureInPicture: AVPictureInPictureController?
     @ObservationIgnored private var playerObservations: [NSKeyValueObservation] = []
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var restoredFromPictureInPicture = false
     @ObservationIgnored private var speed: Float = 1
 
-    override init() {
-        super.init()
+    init() {
         player.allowsExternalPlayback = true
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
         videoView.playerLayer.player = player
@@ -139,7 +106,7 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
 
     /// Back to idle, once mpv has the video again.
     func reset() {
-        purpose = nil
+        isActive = false
         player.pause()
         replaceItem(with: nil)
         videoId = nil
@@ -185,48 +152,6 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         }
     }
 
-    // MARK: - Picture in picture
-
-    /// Starts picture in picture once the system allows it (the layer must
-    /// be on screen with a playable item). False if it never did.
-    func startPictureInPicture() async -> Bool {
-        guard let pictureInPicture = pictureInPictureController() else { return false }
-        let deadline = Date().addingTimeInterval(3)
-        while !pictureInPicture.isPictureInPicturePossible, Date() < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard pictureInPicture.isPictureInPicturePossible else { return false }
-        pictureInPicture.startPictureInPicture()
-        return true
-    }
-
-    func stopPictureInPicture() {
-        pictureInPicture?.stopPictureInPicture()
-    }
-
-    /// Lets the system open picture in picture by itself as the app goes to
-    /// the background, if AVPlayer is playing then.
-    func setAutomaticPictureInPicture(_ enabled: Bool) {
-        if enabled {
-            pictureInPictureController()?.canStartPictureInPictureAutomaticallyFromInline = true
-        } else {
-            pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = false
-        }
-    }
-
-    /// Made on first use: created before the audio session is set up, it
-    /// can come out unusable.
-    private func pictureInPictureController() -> AVPictureInPictureController? {
-        if let pictureInPicture {
-            return pictureInPicture
-        }
-        guard AVPictureInPictureController.isPictureInPictureSupported(),
-              let controller = AVPictureInPictureController(playerLayer: videoView.playerLayer) else { return nil }
-        controller.delegate = self
-        pictureInPicture = controller
-        return controller
-    }
-
     // MARK: - PlaybackStandIn
 
     func pause() {
@@ -249,6 +174,10 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         if player.rate != 0 {
             player.rate = self.speed
         }
+    }
+
+    func setVolumeGain(_ decibels: Double) {
+        player.volume = Float(min(1, pow(10, decibels / 20)))
     }
 
     // MARK: - State
@@ -278,39 +207,6 @@ final class AVHandoffPlayer: NSObject, PlaybackStandIn {
         if let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
             durationSeconds = duration
         }
-    }
-}
-
-// MARK: - AVPictureInPictureControllerDelegate
-
-extension AVHandoffPlayer: AVPictureInPictureControllerDelegate {
-    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        isPictureInPictureActive = true
-    }
-
-    func pictureInPictureController(
-        _ controller: AVPictureInPictureController,
-        failedToStartPictureInPictureWithError error: Error
-    ) {
-        TopiLog.player.error("Picture in picture failed to start: \(error.localizedDescription, privacy: .public)")
-        isPictureInPictureActive = false
-        onPictureInPictureEnded?(false)
-    }
-
-    func pictureInPictureController(
-        _ controller: AVPictureInPictureController,
-        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
-    ) {
-        restoredFromPictureInPicture = true
-        onRestoreUserInterface?()
-        completionHandler(true)
-    }
-
-    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        isPictureInPictureActive = false
-        let restored = restoredFromPictureInPicture
-        restoredFromPictureInPicture = false
-        onPictureInPictureEnded?(restored)
     }
 }
 
@@ -370,8 +266,10 @@ struct AirPlayRoutePicker: UIViewRepresentable {
 struct HandoffPlaceholder: View {
     let handoff: AVHandoffPlayer
 
+    @Environment(TopiPlayerManager.self) private var playerManager
+
     var body: some View {
-        if handoff.isPictureInPictureActive {
+        if playerManager.player.pictureInPicture.isActive {
             placeholder("pip", "Playing in picture in picture")
         } else if handoff.isExternalPlaybackActive {
             placeholder("airplayvideo", handoff.externalDeviceName.map { "Playing on \($0)" } ?? "Playing on AirPlay")

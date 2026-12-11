@@ -84,6 +84,7 @@ struct PlaylistPickerSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("Save Video")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

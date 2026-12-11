@@ -115,15 +115,16 @@ struct PlaylistHeader: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                         .foregroundStyle(.white)
-                        .background(TopiTheme.accent, in: Capsule())
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.tint(TopiTheme.accent).interactive(), in: .capsule)
                 }
                 Button(action: onShuffle) {
                     Label("Shuffle", systemImage: "shuffle")
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                         .foregroundStyle(.primary)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(TopiTheme.outline, lineWidth: 0.5))
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
             }
             .font(.system(size: 15, weight: .semibold))

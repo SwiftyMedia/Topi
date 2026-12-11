@@ -6,22 +6,13 @@
 //
 
 import AVFoundation
+import Combine
 import MediaPlayer
 import SwiftUI
 import SwiftyTube
 import UIKit
 
-/// The video's touch surface, modelled on Aniyomi's player:
-/// - tap shows or hides the controls;
-/// - double-tap the left or right side skips (10 seconds unless changed in
-///   Settings), and further taps
-///   while the skip notice is up keep skipping; double-tap the middle plays
-///   or pauses;
-/// - press and hold plays at 2×;
-/// - swipe sideways to scrub, with a preview of where it will land;
-/// - in fullscreen, swipe up or down on the left for brightness and on the
-///   right for volume, swipe down in the middle to leave, pinch to fill;
-/// - in portrait, swipe down to minimize and up for fullscreen.
+/// The video's touch surface, modelled on Aniyomi's player: taps, double-tap skip, hold for speed, swipes
 struct PlayerGestureSurface: View {
     @Binding var showControls: Bool
     /// How far the portrait player follows a downward swipe.
@@ -42,8 +33,17 @@ struct PlayerGestureSurface: View {
     @State private var level: LevelChange?
     @State private var notice: String?
     @State private var showsUnlock = false
+    /// Bumped by each volume button press, which restarts the meter's countdown
+    @State private var volumePresses = 0
+    /// The volume a swipe last set and when it ended, so the system's late report of it isn't taken for a button press
+    @State private var volumeSwipe: (value: Float, endedAt: Date)?
 
     private static let doubleTapInterval: TimeInterval = 0.28
+    /// Made once, not on every redraw
+    private static let outputVolume = AVAudioSession.sharedInstance()
+        .publisher(for: \.outputVolume, options: .new)
+        .receive(on: DispatchQueue.main)
+        .eraseToAnyPublisher()
 
     var body: some View {
         GeometryReader { geo in
@@ -78,6 +78,16 @@ struct PlayerGestureSurface: View {
             try? await Task.sleep(for: .seconds(2.5))
             withAnimation(.easeOut(duration: 0.2)) { showsUnlock = false }
         }
+        // The hidden volume view keeps the system HUD away, so volume buttons show this meter instead
+        .onReceive(Self.outputVolume) { volume in
+            showVolumeMeter(volume)
+        }
+        .task(id: volumePresses) {
+            guard volumePresses > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled, panMode == nil else { return }
+            withAnimation(.easeOut(duration: 0.25)) { level = nil }
+        }
         .onChange(of: playerManager.isFullscreen) { _, fullscreen in
             if !fullscreen {
                 isLocked = false
@@ -103,8 +113,8 @@ struct PlayerGestureSurface: View {
                 Image(systemName: playPauseFlash.isPlaying ? "play.fill" : "pause.fill")
                     .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.white)
+                    .playerGlyphShadow()
                     .frame(width: 76, height: 76)
-                    .glassEffect(.regular, in: .circle)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
 
@@ -112,7 +122,9 @@ struct PlayerGestureSurface: View {
                 ScrubPreview(
                     target: scrubTarget,
                     start: panMode?.scrubStart ?? scrubTarget,
-                    duration: playerManager.player.durationSeconds
+                    duration: playerManager.player.durationSeconds,
+                    level: playerManager.storyboard?.largest,
+                    frameWidth: playerManager.isFullscreen ? 220 : 140
                 )
                 .transition(.opacity)
             }
@@ -130,12 +142,12 @@ struct PlayerGestureSurface: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .glassEffect(.regular, in: .capsule)
+                    .glassEffect(.topiPlayer, in: .capsule)
                     .transition(.opacity)
             }
 
             if isSpeedBoosted {
-                Label("2×", systemImage: "forward.fill")
+                Label("\(Int(playerManager.speedBoost))×", systemImage: "forward.fill")
                     .labelStyle(SpeedBoostLabelStyle())
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 16)
@@ -160,7 +172,7 @@ struct PlayerGestureSurface: View {
                         .padding(.horizontal, 14)
                         .frame(height: 40)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.topiPlayer.interactive(), in: .capsule)
                 .fixedSize()
                 .padding(.top, 20)
                 .transition(.opacity)
@@ -172,6 +184,20 @@ struct PlayerGestureSurface: View {
 
     private var canSeek: Bool {
         hasStream && playerManager.currentVideo?.isLive != true && playerManager.player.durationSeconds > 0
+    }
+
+    /// Shows the volume meter for a volume button press
+    private func showVolumeMeter(_ volume: Float) {
+        // A volume swipe shows its own meter
+        guard panMode == nil, SystemVolume.hidesSystemHUD else { return }
+        if let volumeSwipe {
+            guard Date().timeIntervalSince(volumeSwipe.endedAt) > 0.4, abs(volume - volumeSwipe.value) > 0.001 else { return }
+            self.volumeSwipe = nil
+        }
+        withAnimation(.easeOut(duration: 0.15)) {
+            level = LevelChange(kind: .volume, value: Double(volume))
+        }
+        volumePresses += 1
     }
 
     // MARK: - Taps
@@ -214,12 +240,7 @@ struct PlayerGestureSurface: View {
             if canSeek { skip(side) }
             return
         }
-        let willPlay: Bool
-        if case .playing = playerManager.player.state {
-            willPlay = false
-        } else {
-            willPlay = true
-        }
+        let willPlay = !playerManager.player.state.isPlaying
         playerManager.togglePlayPause()
         TopiHaptics.impact(.light)
         withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
@@ -258,6 +279,9 @@ struct PlayerGestureSurface: View {
         switch pan {
         case .began(let location, let translation):
             panMode = mode(for: location, translation: translation, size: size)
+            if panMode?.scrubStart != nil {
+                playerManager.storyboard?.largest?.prefetchSheets()
+            }
             if panMode?.hidesControls == true, showControls {
                 withAnimation(.easeOut(duration: 0.15)) { showControls = false }
             }
@@ -300,6 +324,7 @@ struct PlayerGestureSurface: View {
         case .volume(let start):
             let value = clampedLevel(start - Double(translation.height / max(size.height * 0.8, 1)))
             SystemVolume.set(value)
+            volumeSwipe = (Float(value), Date())
             level = LevelChange(kind: .volume, value: value)
         case .dismiss:
             guard !playerManager.isFullscreen else { return }
@@ -336,7 +361,9 @@ struct PlayerGestureSurface: View {
                 onSetFullscreen(true)
             }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { dragOffset = 0 }
-        case .brightness, .volume, nil:
+        case .volume:
+            volumeSwipe?.endedAt = Date()
+        case .brightness, nil:
             break
         }
     }
@@ -472,18 +499,19 @@ private struct SeekFeedbackView: View {
     }
 }
 
-/// Where a sideways swipe will land, and how far that is from here.
+/// Where a sideways swipe will land: the frame there if the video has previews, and the distance from here
 private struct ScrubPreview: View {
     let target: Double
     let start: Double
     let duration: Double
+    let level: YouTubeStoryboard.Level?
+    /// The frame's width, which the progress bar matches
+    let frameWidth: CGFloat
 
     var body: some View {
         let delta = target - start
         VStack(spacing: 6) {
-            Text(DurationFormat.playbackTime(target))
-                .font(.system(size: 30, weight: .bold))
-                .monospacedDigit()
+            SeekPreview(level: level, seconds: target, duration: duration, style: .card(frameWidth: frameWidth))
             Text("\(delta < 0 ? "−" : "+")\(DurationFormat.playbackTime(abs(delta)))  ·  \(DurationFormat.playbackTime(duration))")
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
@@ -491,12 +519,12 @@ private struct ScrubPreview: View {
             ProgressView(value: duration > 0 ? min(max(target / duration, 0), 1) : 0)
                 .progressViewStyle(.linear)
                 .tint(TopiTheme.progress)
-                .frame(width: 140)
+                .frame(width: level == nil ? 140 : frameWidth)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 22)
         .padding(.vertical, 14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffect(.topiPlayer, in: .rect(cornerRadius: 22))
     }
 }
 
@@ -525,7 +553,7 @@ private struct LevelIndicator: View {
         .foregroundStyle(.white)
         .padding(.vertical, 14)
         .frame(width: 44)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.topiPlayer, in: .capsule)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(change.kind == .brightness ? "Brightness" : "Volume")
         .accessibilityValue("\(Int((change.value * 100).rounded())) percent")
@@ -552,7 +580,7 @@ private struct SpeedBoostLabelStyle: LabelStyle {
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.topiPlayer, in: .capsule)
     }
 }
 
@@ -604,6 +632,11 @@ enum SystemVolume {
         view.addSubview(volumeView)
     }
 
+    /// Whether the volume view is on screen, where it hides the system HUD
+    static var hidesSystemHUD: Bool {
+        volumeView.window != nil
+    }
+
     static var current: Double {
         Double(AVAudioSession.sharedInstance().outputVolume)
     }
@@ -637,7 +670,7 @@ private struct PlayerGestureLayer: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+        let view = GestureView()
         view.backgroundColor = .clear
         let coordinator = context.coordinator
 
@@ -648,12 +681,21 @@ private struct PlayerGestureLayer: UIViewRepresentable {
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.pinched(_:)))
         [tap, hold, pan, pinch].forEach(view.addGestureRecognizer)
-        SystemVolume.install(in: view)
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.parent = self
+    }
+
+    /// Takes the volume view whenever it appears, so it follows the player in view, fullscreen or portrait
+    final class GestureView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                SystemVolume.install(in: self)
+            }
+        }
     }
 
     final class Coordinator: NSObject {

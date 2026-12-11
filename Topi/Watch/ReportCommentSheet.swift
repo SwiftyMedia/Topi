@@ -20,7 +20,6 @@ struct ReportCommentSheet: View {
         NavigationStack {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(Color(.systemGroupedBackground))
                 .navigationTitle("Report comment")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -77,10 +76,10 @@ struct ReportCommentSheet: View {
                 Button("Retry") {
                     Task { await model.load(params: comment.reportParams) }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
             } else {
                 Button("Done") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .tint(Color.accentColor)
             }
         }
@@ -228,7 +227,7 @@ struct ReportCommentSheet: View {
                     .multilineTextAlignment(.center)
             }
             Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(Color.accentColor)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -14,20 +14,18 @@ import SwiftyTube
 struct CommentsView: View {
     let video: YouTubeVideo
     let commentsContinuation: String?
+    /// Shared with the full panel, so it opens with what's loaded
+    let model: CommentsViewModel
     /// Shown instead of "Comments are turned off." when there are none.
     var disabledMessage: String?
-    /// How tall the panel opens: the space under the video. Zero falls back
-    /// to half the screen.
-    var panelHeight: CGFloat = 0
+    let onOpen: () -> Void
 
     @Environment(YouTubeAccountSession.self) private var session
-    @State private var model = CommentsViewModel()
-    @State private var showAllComments = false
 
     var body: some View {
         Button {
             TopiHaptics.selection()
-            showAllComments = true
+            onOpen()
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 header
@@ -36,40 +34,20 @@ struct CommentsView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TopiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .topiGlassCard(interactive: true)
         }
         .buttonStyle(BubblePressStyle())
         .disabled(!canOpen)
         .accessibilityHint("Opens all comments")
-        .task(id: "\(video.videoId)#\(commentsContinuation ?? "")") {
+        .task(id: "\(video.videoId)#\(commentsContinuation ?? "")#\(session.isSignedIn)") {
             model.client = session.client
-            await model.loadIfNeeded(videoId: video.videoId, initialContinuation: commentsContinuation)
-        }
-        .sheet(isPresented: $showAllComments) {
-            CommentsSheetView(
+            await model.loadIfNeeded(
                 videoId: video.videoId,
-                commentsContinuation: commentsContinuation,
-                model: model
+                initialContinuation: commentsContinuation,
+                signedIn: session.isSignedIn
             )
-            .presentationDetents(panelDetents)
-            .presentationDragIndicator(.visible)
-            .presentationBackgroundInteraction(.enabled(upThrough: panelDetent))
-            .presentationBackground(TopiTheme.raised)
-            .presentationCornerRadius(20)
         }
-    }
-
-    private var panelDetent: PresentationDetent {
-        // iOS floats a partial-height sheet a little above the bottom edge;
-        // take that off so the panel's top meets the video's bottom edge.
-        panelHeight > 200 ? .height(panelHeight - Self.sheetFloatInset) : .medium
-    }
-
-    private static var sheetFloatInset: CGFloat { 18 }
-
-    private var panelDetents: Set<PresentationDetent> {
-        [panelDetent, .large]
     }
 
     /// Nothing to open while comments are off or failed to load.
@@ -124,9 +102,10 @@ struct CommentsView: View {
                 .lineLimit(2)
         case .ready, .loadingMore:
             if let first = model.items.first {
+                let text = CommentsParser.plainText(for: first.runs)
                 HStack(alignment: .top, spacing: 10) {
                     AvatarView(urlString: first.author.avatarURL, size: 24)
-                    Text(CommentsParser.plainText(for: first.runs))
+                    Text(text.isEmpty && first.image != nil ? "GIF" : text)
                         .font(.system(size: 13))
                         .foregroundStyle(Color.primary)
                         .lineLimit(2)
@@ -142,7 +121,7 @@ struct CommentsView: View {
                         .foregroundStyle(TopiTheme.textSecondary)
                         .padding(.horizontal, 12)
                         .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                        .background(TopiTheme.chip, in: Capsule())
+                        .glassEffect(.regular, in: .capsule)
                 }
             }
         }
@@ -150,7 +129,7 @@ struct CommentsView: View {
 }
 
 /// A gentle dim and shrink while the bubble is held.
-private struct BubblePressStyle: ButtonStyle {
+struct BubblePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.8 : 1)

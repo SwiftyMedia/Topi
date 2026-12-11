@@ -55,6 +55,8 @@ enum TopiTheme {
 
     /// Brand red: progress, the logo mark, selected states.
     static let accent = Color(.sRGB, red: 1, green: 0, blue: 0.2, opacity: 1)
+    /// Trop's red (#E83838), for the bell and picture above tab titles
+    static let toolbarRed = Color(.sRGB, red: 0xE8 / 255, green: 0x38 / 255, blue: 0x38 / 255, opacity: 1)
     /// Brand red (LIVE badge, logo mark).
     static let red = accent
     /// Seek/progress red.

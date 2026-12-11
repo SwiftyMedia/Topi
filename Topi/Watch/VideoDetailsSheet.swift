@@ -64,9 +64,10 @@ struct VideoDetailsSheet: View {
                 if let details, !details.description.isEmpty || !details.hashtags.isEmpty {
                     Section {
                         if !details.hashtags.isEmpty {
-                            Text(details.hashtags.joined(separator: " "))
+                            Text(DescriptionLinks.attributedString(hashtags: details.hashtags))
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(TopiTheme.link)
+                                .handlesDescriptionLinks(currentVideoId: video.videoId, onAction: handle)
                         }
                         if !details.description.isEmpty {
                             VideoDescriptionText(
@@ -139,6 +140,8 @@ struct VideoDetailsSheet: View {
                     }
                 }
             }
+            // The sheet's glass shows between the rows
+            .scrollContentBackground(.hidden)
             .navigationTitle("Description")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -206,6 +209,9 @@ struct VideoDetailsSheet: View {
             router.openChannel(ChannelRoute(channelId: channelId), player: playerManager)
         case .openPlaylist(let playlistId):
             linkedPlaylistId = playlistId
+        case .openHashtag(let tag, let params):
+            dismiss()
+            router.openPage(HashtagRoute(tag: tag, params: params), player: playerManager)
         case .openURL:
             // Handled by the system before reaching here.
             break

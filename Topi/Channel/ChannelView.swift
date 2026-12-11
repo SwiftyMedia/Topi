@@ -18,6 +18,9 @@ struct ChannelView: View {
     @Environment(AppRouter.self) private var router
     @State private var model: ChannelModel
     @State private var pageID = UUID()
+    @State private var isSearching = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFieldFocused: Bool
 
     init(route: ChannelRoute) {
         self.route = route
@@ -35,9 +38,17 @@ struct ChannelView: View {
 
                 if !model.tabs.isEmpty {
                     Section {
-                        tabContent
+                        if isSearching {
+                            searchResults
+                        } else {
+                            tabContent
+                        }
                     } header: {
-                        tabBar
+                        if isSearching {
+                            searchBar
+                        } else {
+                            tabBar
+                        }
                     }
                 } else {
                     landingContent
@@ -49,13 +60,28 @@ struct ChannelView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let shareURL {
+            if model.searchParams != nil, !model.tabs.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: shareURL) {
-                        Image(systemName: "square.and.arrow.up")
+                    Button {
+                        startSearch()
+                    } label: {
+                        Image(systemName: "magnifyingglass")
                     }
-                    .accessibilityLabel("Share channel")
+                    .accessibilityLabel("Search Channel")
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if let shareURL {
+                        ShareLink(item: shareURL) {
+                            Label("Share Channel", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    BlockChannelButton(channelId: route.channelId, name: model.channel?.title ?? route.title)
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("More")
             }
         }
         .refreshable { await model.reload(using: session) }
@@ -172,38 +198,21 @@ struct ChannelView: View {
 
     // MARK: - Tabs
 
+    /// Glass chips, the one you're on tinted red, as on Home
     private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 22) {
-                ForEach(model.tabs, id: \.kind) { tab in
-                    let isSelected = tab.kind == model.selectedKind
-                    Button {
-                        model.select(tab.kind)
-                    } label: {
-                        VStack(spacing: 9) {
-                            Text(tab.title)
-                                .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? Color.primary : TopiTheme.textSecondary)
-                                .fixedSize()
-                            Capsule()
-                                .fill(isSelected ? Color.primary : .clear)
-                                .frame(height: 2)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+        TopiChipRow(verticalPadding: 8) {
+            ForEach(model.tabs, id: \.kind) { tab in
+                let isSelected = tab.kind == model.selectedKind
+                Button(tab.title) {
+                    TopiHaptics.selection()
+                    model.select(tab.kind)
                 }
+                .buttonStyle(.topiChip(selected: isSelected))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            .padding(.horizontal, TopiTheme.pagePadding)
         }
-        .padding(.top, 10)
+        .padding(.top, 6)
         .background(TopiTheme.background)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(TopiTheme.divider)
-                .frame(height: 0.5)
-        }
     }
 
     @ViewBuilder
@@ -224,8 +233,20 @@ struct ChannelView: View {
                         }
                 }
                 .padding(.top, 6)
+            case .posts:
+                ForEach(content.posts) { post in
+                    ChannelPostView(post: post) { model.replacePost($0) }
+                        .onAppear {
+                            if post.postId == content.posts.last?.postId {
+                                Task { await model.loadMore(using: session) }
+                            }
+                        }
+                }
+                .padding(.top, 4)
             default:
-                videoRows(content.videos)
+                videoRows(content.videos) {
+                    Task { await model.loadMore(using: session) }
+                }
             }
 
             if content.isLoadingMore {
@@ -250,7 +271,9 @@ struct ChannelView: View {
     @ViewBuilder
     private var landingContent: some View {
         if !model.homeVideos.isEmpty {
-            videoRows(model.homeVideos)
+            videoRows(model.homeVideos) {
+                Task { await model.loadMore(using: session) }
+            }
         } else if let error = model.errorMessage {
             unavailable(title: "Couldn’t load channel", message: error, systemImage: "tv") {
                 Task { await model.reload(using: session) }
@@ -263,7 +286,7 @@ struct ChannelView: View {
         }
     }
 
-    private func videoRows(_ videos: [YouTubeVideo]) -> some View {
+    private func videoRows(_ videos: [YouTubeVideo], onReachEnd: @escaping () -> Void) -> some View {
         ForEach(videos, id: \.videoId) { video in
             VideoRowView(video: video, showsChannel: false) {
                 playerManager.playNow(video)
@@ -271,10 +294,89 @@ struct ChannelView: View {
             .padding(.top, 12)
             .onAppear {
                 if video.videoId == videos.last?.videoId {
-                    Task { await model.loadMore(using: session) }
+                    onReachEnd()
                 }
             }
         }
+    }
+
+    // MARK: - Search
+
+    /// Takes the tab chips' place while searching
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(TopiTheme.textSecondary)
+                TextField("Search \(title)", text: $searchText)
+                    .focused($isSearchFieldFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .onSubmit(runSearch)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                        isSearchFieldFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(TopiTheme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+                }
+            }
+            .font(.system(size: 15))
+            .padding(.horizontal, 12)
+            .frame(height: TopiTheme.chipHeight)
+            .glassEffect(.regular.interactive(), in: .capsule)
+
+            Button("Cancel", action: endSearch)
+                .font(.topiChip)
+        }
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .padding(.vertical, 8)
+        .padding(.top, 6)
+        .background(TopiTheme.background)
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        if let content = model.searchContent {
+            if !content.videos.isEmpty {
+                videoRows(content.videos) {
+                    Task { await model.loadMoreSearchResults(using: session) }
+                }
+                if content.isLoadingMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                }
+            } else if let error = content.errorMessage {
+                unavailable(title: "Couldn’t search", message: error, systemImage: "wifi.exclamationmark", retry: runSearch)
+            } else if content.didLoad {
+                ContentUnavailableView.search(text: model.searchQuery)
+                    .padding(.top, 24)
+            } else {
+                loadingIndicator
+            }
+        }
+    }
+
+    private func startSearch() {
+        withAnimation(.easeInOut(duration: 0.2)) { isSearching = true }
+        isSearchFieldFocused = true
+    }
+
+    private func runSearch() {
+        let query = searchText
+        Task { await model.search(query, using: session) }
+    }
+
+    private func endSearch() {
+        isSearchFieldFocused = false
+        searchText = ""
+        model.clearSearch()
+        withAnimation(.easeInOut(duration: 0.2)) { isSearching = false }
     }
 
     private var loadingIndicator: some View {
@@ -289,19 +391,8 @@ struct ChannelView: View {
         systemImage: String,
         retry: @escaping () -> Void
     ) -> some View {
-        ContentUnavailableView {
-            Label(title, systemImage: systemImage)
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try Again", action: retry)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(TopiTheme.onChipSelected)
-                .padding(.horizontal, 20)
-                .frame(height: TopiTheme.pillHeight)
-                .background(TopiTheme.chipSelected, in: Capsule())
-        }
-        .padding(.top, 24)
+        TopiMessageView(title: title, systemImage: systemImage, message: message, actionTitle: "Try Again", action: retry)
+            .padding(.top, 24)
     }
 }
 

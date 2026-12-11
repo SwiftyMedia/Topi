@@ -18,25 +18,11 @@ struct ResolvedStreamTarget {
     let isLive: Bool
     /// Live only: HLS variant bandwidth for mpv's `hls-bitrate`.
     let hlsBitrate: Int?
+    /// Against YouTube's target, in dB, for Steady volume; nil when unknown
+    let loudnessDb: Double?
 }
 
 enum YouTubeStreamTarget {
-    static func resolve(
-        videoId: String,
-        using client: InnerTubeClient,
-        quality: VideoQuality,
-        chain: [FallbackClient]? = nil,
-        resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
-    ) async throws -> String {
-        try await resolveStream(
-            videoId: videoId,
-            using: client,
-            quality: quality,
-            chain: chain,
-            resolvedFormatHandler: resolvedFormatHandler
-        ).target
-    }
-
     /// Throws `UpcomingLiveStreamError` for streams that haven't started.
     static func resolveStream(
         videoId: String,
@@ -69,7 +55,12 @@ enum YouTubeStreamTarget {
             if let result = try? await StreamFallback.resolveFirstValid(
                 audioRequest, using: client, providers: providers
             ), !result.streamUrl.isEmpty {
-                return ResolvedStreamTarget(target: result.streamUrl, isLive: false, hlsBitrate: nil)
+                return ResolvedStreamTarget(
+                    target: result.streamUrl,
+                    isLive: false,
+                    hlsBitrate: nil,
+                    loudnessDb: result.loudnessDb
+                )
             }
         }
 
@@ -97,7 +88,8 @@ enum YouTubeStreamTarget {
         return ResolvedStreamTarget(
             target: target,
             isLive: resolved.isLive,
-            hlsBitrate: resolved.hlsVariantBandwidth
+            hlsBitrate: resolved.hlsVariantBandwidth,
+            loudnessDb: resolved.loudnessDb
         )
     }
 }
@@ -108,6 +100,8 @@ final class YouTubePlayerModel {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var streamTarget: String?
+    /// The stream's loudness, for Steady volume
+    private(set) var loudnessDb: Double?
 
     private let video: YouTubeVideo
     private let chain: [FallbackClient]?
@@ -142,12 +136,14 @@ final class YouTubePlayerModel {
 
         for attempt in 1...2 {
             do {
-                streamTarget = try await YouTubeStreamTarget.resolve(
+                let resolved = try await YouTubeStreamTarget.resolveStream(
                     videoId: video.videoId,
                     using: client,
                     quality: TopiSettings.shared.videoQuality.swiftyTubeQuality,
                     chain: chain
                 )
+                loudnessDb = resolved.loudnessDb
+                streamTarget = resolved.target
                 return
             } catch {
                 // A swipe-away cancels the task; that's not a playback failure.

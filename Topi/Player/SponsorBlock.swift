@@ -98,6 +98,20 @@ struct SponsorSegment: Identifiable, Equatable {
     let end: Double
 }
 
+/// sponsor.ajay.app, which serves SponsorBlock and DeArrow
+enum AjayServer {
+    /// The first four characters of the video id's SHA-256 hash, all the server learns about the video
+    nonisolated static func hashPrefix(for videoId: String) -> String {
+        SHA256.hash(data: Data(videoId.utf8)).prefix(2).map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated static func request(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("Topi", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+}
+
 /// Looks up a video's segments on sponsor.ajay.app. Only the first four
 /// characters of the video id's SHA-256 hash are sent; the server answers
 /// for every video sharing them and the right one is picked here.
@@ -114,16 +128,13 @@ enum SponsorBlockClient {
     }
 
     static func segments(for videoId: String) async throws -> [SponsorSegment] {
-        let digest = SHA256.hash(data: Data(videoId.utf8))
-        let prefix = digest.map { String(format: "%02x", $0) }.joined().prefix(4)
+        let prefix = AjayServer.hashPrefix(for: videoId)
         let categories = SponsorBlockCategory.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ",")
         var components = URLComponents(string: "https://sponsor.ajay.app/api/skipSegments/\(prefix)")
         components?.queryItems = [URLQueryItem(name: "categories", value: "[\(categories)]")]
         guard let url = components?.url else { return [] }
 
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("Topi", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: AjayServer.request(url))
         // 404: nothing marked in any video with this prefix.
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
 

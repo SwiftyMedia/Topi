@@ -40,6 +40,11 @@ enum TopiImages {
         prefetcher.startPrefetching(with: urls)
     }
 
+    /// Pictures needed soon, like a video's seek preview sheets
+    static func prefetch(_ urls: [URL]) {
+        prefetcher.startPrefetching(with: urls)
+    }
+
     static func image(for url: URL) async -> UIImage? {
         try? await ImagePipeline.shared.image(for: url)
     }

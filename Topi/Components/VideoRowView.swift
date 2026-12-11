@@ -52,12 +52,14 @@ struct VideoRowView: View {
         .contextMenu {
             menuActions
         } preview: {
-            YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
+            VideoThumbnailImage(video: video)
                 .aspectRatio(16 / 9, contentMode: .fill)
                 .frame(width: 320, height: 180)
         }
         .sheet(isPresented: $showPlaylistPicker) {
             PlaylistPickerSheet(video: video)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -69,7 +71,7 @@ struct VideoRowView: View {
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .bottom) {
                         if !video.isLive {
-                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: TopiTheme.thumbRadius, style: .continuous))
@@ -105,7 +107,7 @@ struct VideoRowView: View {
 
                 Button(action: onSelect) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(video.title.isEmpty ? "Untitled video" : video.title)
+                        VideoTitleText(video: video)
                             .font(.topiTitle)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -136,7 +138,7 @@ struct VideoRowView: View {
                     .frame(width: 160, height: 90)
                     .overlay(alignment: .bottom) {
                         if !video.isLive {
-                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                            WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: TopiTheme.smallThumbRadius, style: .continuous))
@@ -151,7 +153,7 @@ struct VideoRowView: View {
 
             Button(action: onSelect) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(video.title.isEmpty ? "Untitled video" : video.title)
+                    VideoTitleText(video: video)
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -203,9 +205,8 @@ struct VideoRowView: View {
         ChannelAvatarStore.shared.request(channelId, using: session)
     }
 
-    @ViewBuilder
     private var thumbnail: some View {
-        YouTubeVideoThumbnail(url: thumbnailURL, placeholder: "play.rectangle")
+        VideoThumbnailImage(video: video)
     }
 
     @ViewBuilder
@@ -260,13 +261,39 @@ struct VideoRowView: View {
             }
         }
 
-        if video.notInterested != nil {
-            Divider()
+        markWatchedButton
 
+        Section {
+            if video.notInterested != nil {
+                Button {
+                    Task { await session.markNotInterested(video) }
+                } label: {
+                    Label("Not Interested", systemImage: "eye.slash")
+                }
+            }
+
+            BlockChannelButton(channelId: video.channelId, name: video.channelTitle)
+        }
+    }
+
+    @ViewBuilder
+    private var markWatchedButton: some View {
+        if !video.isLive {
+            let watched = FeedPreferences.isWatched(video)
             Button {
-                Task { await session.markNotInterested(video) }
+                let store = PlaybackProgressStore.shared
+                if watched {
+                    store.markUnwatched(video.videoId)
+                    ToastCenter.shared.show("Marked as unwatched", systemImage: "eye")
+                } else {
+                    store.markFinished(video.videoId)
+                    ToastCenter.shared.show("Marked as watched", systemImage: "checkmark.circle")
+                }
             } label: {
-                Label("Not Interested", systemImage: "eye.slash")
+                Label(
+                    watched ? "Mark as Unwatched" : "Mark as Watched",
+                    systemImage: watched ? "eye" : "checkmark.circle"
+                )
             }
         }
     }
@@ -302,11 +329,6 @@ struct VideoRowView: View {
     private var shareURL: URL? {
         URL(string: "https://www.youtube.com/watch?v=\(video.videoId)")
     }
-
-    private var thumbnailURL: URL? {
-        guard let thumbnailURL = video.thumbnailURL else { return nil }
-        return URL(string: thumbnailURL)
-    }
 }
 
 /// Stands in for a video marked "Not interested", like YouTube's
@@ -333,7 +355,7 @@ private struct RemovedVideoRow: View {
         .font(.subheadline)
         .padding(.horizontal, TopiTheme.pagePadding)
         .padding(.vertical, 16)
-        .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 12))
+        .topiGlassCard(cornerRadius: 14)
         .padding(.horizontal, TopiTheme.pagePadding)
         .padding(.vertical, 8)
     }
@@ -343,12 +365,13 @@ private struct RemovedVideoRow: View {
 struct WatchProgressBar: View {
     let videoId: String
     let durationSeconds: Int?
-
-    @State private var store = PlaybackProgressStore.shared
+    /// YouTube's own bar, for videos watched elsewhere
+    var youTubePercent: Int?
 
     var body: some View {
-        if let fraction = store.watchedFraction(for: videoId, durationSeconds: durationSeconds),
-           fraction > 0.01 {
+        if let fraction = FeedPreferences.fraction(
+            videoId: videoId, durationSeconds: durationSeconds, youTubePercent: youTubePercent
+        ), fraction > 0.01 {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Rectangle().fill(.white.opacity(0.35))

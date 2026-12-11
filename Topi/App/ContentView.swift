@@ -10,10 +10,14 @@ import SwiftyTube
 
 struct ContentView: View {
     @State private var router = AppRouter()
-    @State private var session = YouTubeAccountSession()
+    @State private var session = YouTubeAccountSession.shared
     @State private var playerManager = TopiPlayerManager()
     @State private var settings = TopiSettings.shared
+    @State private var notifications = NotificationsModel.shared
+    /// Set on going to the background, for the inbox check on return
+    @State private var wasInBackground = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         TabView(selection: $router.selectedTab) {
@@ -92,11 +96,26 @@ struct ContentView: View {
         .environment(session)
         .environment(playerManager)
         .environment(router)
+        .environment(notifications)
         .task {
             applyTheme(settings.theme)
             playerManager.attach(session: session)
             await session.client.updateLocale(settings.youtubeLocale)
             await session.loadSavedSessionIfNeeded()
+        }
+        // The bell's count follows the account, cleared on sign-out or a switch, and is checked again on return
+        .task(id: session.state) {
+            await notifications.refresh(session: session)
+            if session.isSignedIn {
+                await NotificationAlerts.shared.askForPermissionIfNeeded()
+            }
+        }
+        // A tapped system notification, including one that launched Topi
+        .onChange(of: notifications.pendingOpen, initial: true) { _, notification in
+            guard let notification else { return }
+            notifications.pendingOpen = nil
+            NotificationOpener(session: session, playerManager: playerManager, router: router, openURL: openURL)
+                .open(notification)
         }
         .onChange(of: settings.theme) { _, theme in
             applyTheme(theme)
@@ -115,6 +134,11 @@ struct ContentView: View {
             // app can be suspended or killed.
             if phase != .active {
                 Task { await session.persistRotatedAuth() }
+                if phase == .background { wasInBackground = true }
+            } else if wasInBackground {
+                // iOS usually returns through inactive, so the old phase can't tell
+                wasInBackground = false
+                Task { await notifications.refresh(session: session) }
             }
         }
         .sheet(isPresented: $session.isShowingAccountSheet) {

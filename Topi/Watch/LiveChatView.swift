@@ -30,54 +30,73 @@ struct LiveBadge: View {
 
 // MARK: - Watch page card
 
-/// The chat teaser on the watch page: newest messages, tap to open.
+/// The watch page's chat teaser, styled like the comments bubble: newest messages, tap to open the panel
 struct LiveChatPreview: View {
     let model: LiveChatModel
     let onOpen: () -> Void
 
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            TopiHaptics.selection()
+            onOpen()
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(model.title)
-                        .font(.headline)
-                    Spacer()
-                    Image(systemName: "chevron.up")
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: 15, weight: .bold))
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(TopiTheme.textSecondary)
                 }
+                .foregroundStyle(Color.primary)
 
-                switch model.status {
-                case .idle, .loading:
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                case .failed(let message):
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(TopiTheme.textSecondary)
-                case .ended where model.messages.isEmpty:
-                    Text("Chat has ended.")
-                        .font(.footnote)
-                        .foregroundStyle(TopiTheme.textSecondary)
-                case .live, .ended:
-                    let recent = model.messages.filter { $0.kind != .system }.suffix(2)
-                    if recent.isEmpty {
-                        Text("No messages yet.")
-                            .font(.footnote)
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
-                    ForEach(recent) { message in
-                        LiveChatCompactRow(message: message)
-                    }
-                }
+                preview
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 12))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .topiGlassCard(interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BubblePressStyle())
         .accessibilityHint("Opens \(model.title.lowercased())")
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        switch model.status {
+        case .idle, .loading:
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(TopiTheme.chip)
+                    .frame(width: 24, height: 24)
+                Capsule()
+                    .fill(TopiTheme.chip)
+                    .frame(height: 10)
+                    .frame(maxWidth: 220)
+            }
+            .accessibilityLabel("Loading chat")
+        case .failed(let message):
+            note(message)
+        case .ended where model.messages.isEmpty:
+            note("Chat has ended.")
+        case .live, .ended:
+            let recent = model.messages.filter { $0.kind != .system }.suffix(2)
+            if recent.isEmpty {
+                note("No messages yet.")
+            }
+            ForEach(recent) { message in
+                LiveChatCompactRow(message: message)
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(TopiTheme.textSecondary)
+            .lineLimit(2)
     }
 }
 
@@ -85,15 +104,16 @@ private struct LiveChatCompactRow: View {
     let message: LiveChatMessage
 
     var body: some View {
-        HStack(spacing: 8) {
-            ChatAvatar(url: message.authorPhotoURL, size: 20)
+        HStack(spacing: 10) {
+            ChatAvatar(url: message.authorPhotoURL, size: 24)
             Text(message.authorName)
-                .font(.footnote.weight(.medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(TopiTheme.textSecondary)
                 .lineLimit(1)
                 .layoutPriority(1)
             Text(message.deletedText ?? message.plainText)
-                .font(.footnote)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
         }
     }
@@ -101,72 +121,49 @@ private struct LiveChatCompactRow: View {
 
 // MARK: - Full chat
 
-/// The chat in a sheet over the watch page.
-struct LiveChatSheet: View {
+/// Live chat in the comments panel: under the video on the watch page, beside it in fullscreen
+struct LiveChatPanel: View {
     let model: LiveChatModel
-
-    @Environment(\.dismiss) private var dismiss
-    @Environment(YouTubeAccountSession.self) private var session
-
-    var body: some View {
-        NavigationStack {
-            LiveChatContent(model: model) {
-                dismiss()
-                session.requestSignIn()
-            }
-            .navigationTitle(model.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-/// The chat beside the video in fullscreen, always dark.
-struct LiveChatSidePanel: View {
-    let model: LiveChatModel
+    let placement: WatchPanelPlacement
     let onClose: () -> Void
     let onSignIn: () -> Void
 
+    /// How far the panel under the video is being dragged down to close
+    @State private var closeDragOffset: CGFloat = 0
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(model.title)
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Hide chat")
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-
-            Divider()
-
-            LiveChatContent(model: model, onSignIn: onSignIn)
+            WatchPanelHeader(
+                title: model.title,
+                placement: placement,
+                dragOffset: $closeDragOffset,
+                onClose: onClose
+            )
+            LiveChatContent(
+                model: model,
+                placement: placement,
+                dragOffset: $closeDragOffset,
+                onClose: onClose,
+                onSignIn: onSignIn
+            )
         }
-        .foregroundStyle(.primary)
-        .background(TopiTheme.background)
-        .environment(\.colorScheme, .dark)
+        .watchPanelSurface(placement, dragOffset: closeDragOffset)
     }
 }
 
 /// Message list with auto-follow, plus the input bar for live chat.
 struct LiveChatContent: View {
     let model: LiveChatModel
+    let placement: WatchPanelPlacement
+    /// The panel's, so pulling down from the top of the list closes it
+    @Binding var dragOffset: CGFloat
+    let onClose: () -> Void
     let onSignIn: () -> Void
 
     @State private var draft = ""
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtBottom = true
+    @FocusState private var inputFocused: Bool
 
     /// YouTube's per-message limit.
     private static let maxLength = 200
@@ -220,6 +217,7 @@ struct LiveChatContent: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
+            .watchPanelPullToClose(placement, dragOffset: $dragOffset, onClose: onClose)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
@@ -249,74 +247,71 @@ struct LiveChatContent: View {
         }
     }
 
+    /// The same composer as comments, or why you can't chat
     @ViewBuilder
     private var inputBar: some View {
-        if let input = model.input {
-            VStack(alignment: .leading, spacing: 4) {
-                if let error = model.sendError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-                HStack(spacing: 8) {
-                    TextField(input.placeholder ?? "Chat…", text: $draft)
-                        .submitLabel(.send)
-                        .onSubmit(send)
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .background(TopiTheme.chip, in: Capsule())
-                        .onChange(of: draft) {
-                            if draft.count > Self.maxLength {
-                                draft = String(draft.prefix(Self.maxLength))
-                            }
-                        }
+        if model.input != nil || model.requiresSignIn || model.restrictionMessage != nil {
+            VStack(alignment: .leading, spacing: 0) {
+                Rectangle()
+                    .fill(TopiTheme.divider)
+                    .frame(height: 1)
+                inputContent
+            }
+            .watchPanelBar(placement)
+        }
+    }
 
-                    Button(action: send) {
-                        if model.isSending {
-                            ProgressView()
-                                .frame(width: 30, height: 30)
-                        } else {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 30))
-                        }
+    @ViewBuilder
+    private var inputContent: some View {
+        if let input = model.input {
+            PanelComposerField(
+                placeholder: input.placeholder ?? "Chat…",
+                text: $draft,
+                isSending: model.isSending,
+                multiline: false,
+                focus: $inputFocused,
+                onSend: send
+            )
+            .onChange(of: draft) {
+                if draft.count > Self.maxLength {
+                    draft = String(draft.prefix(Self.maxLength))
+                }
+            }
+
+            let nearLimit = draft.count > Self.maxLength - 30
+            if model.sendError != nil || nearLimit {
+                HStack {
+                    if let error = model.sendError {
+                        Text(error)
+                            .foregroundStyle(TopiTheme.accent)
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || model.isSending)
-                    .accessibilityLabel("Send")
+                    Spacer(minLength: 8)
+                    if nearLimit {
+                        Text("\(draft.count)/\(Self.maxLength)")
+                            .monospacedDigit()
+                            .foregroundStyle(TopiTheme.textSecondary)
+                    }
                 }
-                if draft.count > Self.maxLength - 30 {
-                    Text("\(draft.count)/\(Self.maxLength)")
-                        .font(.caption2)
-                        .foregroundStyle(TopiTheme.textSecondary)
-                }
+                .font(.system(size: 12))
+                .padding(.horizontal, TopiTheme.pagePadding)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.bar)
         } else if model.requiresSignIn {
-            HStack {
-                Text(model.restrictionMessage ?? "Sign in to chat")
-                    .font(.footnote)
-                    .foregroundStyle(TopiTheme.textSecondary)
-                Spacer()
-                Button("Sign In", action: onSignIn)
-                    .font(.footnote.weight(.semibold))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(.bar)
+            PanelSignInBar(title: model.restrictionMessage ?? "Sign in to chat", action: onSignIn)
         } else if let restriction = model.restrictionMessage {
             Text(restriction)
-                .font(.footnote)
+                .font(.system(size: 13))
                 .foregroundStyle(TopiTheme.textSecondary)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(.bar)
+                .padding(.horizontal, TopiTheme.pagePadding)
+                .padding(.vertical, 14)
         }
     }
 
     private func send() {
-        let text = draft
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !model.isSending else { return }
         Task {
             if await model.send(text) {
                 draft = ""
@@ -366,7 +361,7 @@ struct LiveChatRow: View {
             .foregroundStyle(TopiTheme.textSecondary)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 8))
+            .topiGlassCard(cornerRadius: 10)
         }
     }
 

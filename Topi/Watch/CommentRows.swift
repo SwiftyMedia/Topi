@@ -15,6 +15,9 @@ struct CommentRowActions {
     var onEdit: (CommentItem) -> Void
     var onDelete: (CommentItem) -> Void
     var onReport: (CommentItem) -> Void
+    /// Starts a reply; the bubble only replies when `canReply` says so
+    var onReply: ((CommentItem) -> Void)?
+    var canReply: (CommentItem) -> Bool = { _ in false }
 }
 
 /// One comment as YouTube lays it out: avatar, "@handle · 2d ago", the
@@ -121,12 +124,20 @@ struct CommentRow: View {
 
     private var text: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(bodyText)
-                .font(.system(size: isReply ? 14 : 15))
-                .foregroundStyle(Color.primary)
-                .lineLimit(isExpanded ? nil : (isReply ? 4 : 5))
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            if !comment.runs.isEmpty {
+                // Links and timestamps go to the panel's openURL handler
+                Text(DescriptionLinks.attributedString(for: comment.runs))
+                    .font(.system(size: isReply ? 14 : 15))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(isExpanded ? nil : (isReply ? 4 : 5))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+
+            if let image = comment.image {
+                CommentImageView(image: image)
+                    .padding(.vertical, 4)
+            }
 
             if !isExpanded, isLong {
                 Button("Read more") {
@@ -171,7 +182,17 @@ struct CommentRow: View {
             .accessibilityLabel(comment.voteState == .disliked ? "Remove dislike" : "Dislike")
             .padding(.trailing, 14)
 
-            if let onOpenReplies, hasReplies {
+            if let onReply = actions.onReply, actions.canReply(comment) {
+                Button {
+                    onReply(comment)
+                } label: {
+                    Image(systemName: "text.bubble")
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .frame(minWidth: 32, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Reply")
+            } else if let onOpenReplies, hasReplies {
                 Button(action: onOpenReplies) {
                     Image(systemName: "text.bubble")
                         .foregroundStyle(TopiTheme.textSecondary)
@@ -237,8 +258,9 @@ struct CommentRow: View {
 
     /// Roughly more than the collapsed line limit can show.
     private var isLong: Bool {
-        let lines = bodyText.split(separator: "\n", omittingEmptySubsequences: false).count
-        return bodyText.count > (isReply ? 160 : 200) || lines > (isReply ? 4 : 5)
+        let text = bodyText
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        return text.count > (isReply ? 160 : 200) || lines > (isReply ? 4 : 5)
     }
 
     private var hasReplies: Bool {
@@ -253,5 +275,22 @@ struct CommentRow: View {
         let count = comment.replyCountText.trimmingCharacters(in: .whitespaces)
         if count.isEmpty { return "Replies" }
         return count == "1" ? "1 reply" : "\(count) replies"
+    }
+}
+
+/// A GIF (or picture) under a comment, sized like YouTube's
+private struct CommentImageView: View {
+    let image: CommentImage
+
+    private static let maxSide: CGFloat = 160
+
+    var body: some View {
+        let ratio = max(min(image.aspectRatio ?? 1, 3), 0.33)
+        let width = ratio >= 1 ? Self.maxSide : Self.maxSide * ratio
+        AnimatedRemoteImage(url: image.url)
+            .frame(width: width, height: width / ratio)
+            .background(TopiTheme.chip)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityLabel(image.isAnimated ? "GIF" : "Image")
     }
 }

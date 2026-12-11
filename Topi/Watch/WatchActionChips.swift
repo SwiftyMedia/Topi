@@ -16,39 +16,72 @@ struct WatchActionChips: View {
     let likeCountText: String?
     let onSaveToPlaylist: () -> Void
 
+    var body: some View {
+        TopiChipRow(verticalPadding: 4) {
+            LikeDislikePill(video: video, likeCountText: likeCountText)
+
+            ShareChip(video: video)
+
+            WatchLaterChip(video: video)
+
+            Button {
+                TopiHaptics.selection()
+                onSaveToPlaylist()
+            } label: {
+                Label("Save", systemImage: "bookmark")
+            }
+            .buttonStyle(.topiChip)
+        }
+        .labelStyle(ChipLabelStyle())
+    }
+}
+
+/// YouTube's split pill: like and count, hairline, dislike and its Return YouTube Dislike count when on
+struct LikeDislikePill: View {
+    let video: YouTubeVideo
+    let likeCountText: String?
+    /// In the player's dark glass, on the fullscreen video
+    var onVideo = false
+    /// Off for the icons alone (fullscreen)
+    var showsCounts = true
+    /// Called on every tap, so the player's controls stay up
+    var onInteraction: () -> Void = {}
+    /// Signed out: asks to sign in (fullscreen has to step aside first)
+    var onSignIn: (() -> Void)?
+
     @Environment(YouTubeAccountSession.self) private var session
     @State private var settings = TopiSettings.shared
-    /// From Return YouTube Dislike, when it's on.
     @State private var dislikeCount: (videoId: String, count: Int)?
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                likeDislike
+        let isLiked = session.isLiked(video.videoId)
+        let isDisliked = session.isDisliked(video.videoId)
 
-                if let shareURL = URL(string: "https://www.youtube.com/watch?v=\(video.videoId)") {
-                    ShareLink(item: shareURL) {
-                        Label("Share", systemImage: "arrowshape.turn.up.right")
-                    }
-                    .buttonStyle(.topiChip)
-                }
-
-                WatchLaterChip(video: video)
-
-                Button {
-                    TopiHaptics.selection()
-                    onSaveToPlaylist()
-                } label: {
-                    Label("Save", systemImage: "bookmark")
-                }
-                .buttonStyle(.topiChip)
+        HStack(spacing: 0) {
+            half(count: likeCountText, leading: 14, trailing: 12) {
+                await session.toggleLike(for: video)
+            } icon: {
+                Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .symbolEffect(.bounce, value: isLiked)
             }
-            .labelStyle(ChipLabelStyle())
-            .padding(.horizontal, TopiTheme.pagePadding)
+            .accessibilityLabel(isLiked ? "Remove like" : "Like")
+
+            Rectangle()
+                .fill(onVideo ? Color.white.opacity(0.3) : TopiTheme.divider)
+                .frame(width: 1, height: 18)
+
+            half(count: dislikeText, leading: 12, trailing: 14) {
+                await session.toggleDislike(for: video)
+            } icon: {
+                Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+            }
+            .accessibilityLabel(isDisliked ? "Remove dislike" : "Dislike")
         }
-        .scrollIndicators(.hidden)
+        .font(onVideo ? .system(size: 14, weight: .semibold) : .topiChip)
+        .foregroundStyle(onVideo ? Color.white : Color.primary)
+        .glassEffect(onVideo ? .topiPlayer.interactive() : .regular.interactive(), in: .capsule)
         .task(id: DislikeRequest(videoId: video.videoId, isOn: settings.returnDislikesOn)) {
-            guard settings.returnDislikesOn,
+            guard showsCounts, settings.returnDislikesOn,
                   let count = await ReturnYouTubeDislike.dislikes(for: video.videoId),
                   !Task.isCancelled else { return }
             dislikeCount = (video.videoId, count)
@@ -60,58 +93,35 @@ struct WatchActionChips: View {
         return ReturnYouTubeDislike.format(dislikeCount.count)
     }
 
-    /// YouTube's split pill: like and its count, a hairline, dislike.
-    private var likeDislike: some View {
-        let isLiked = session.isLiked(video.videoId)
-        let isDisliked = session.isDisliked(video.videoId)
-
-        return HStack(spacing: 0) {
-            Button {
-                TopiHaptics.selection()
-                Task { await session.toggleLike(for: video) }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .symbolEffect(.bounce, value: isLiked)
-                    if let likeCountText, !likeCountText.isEmpty {
-                        Text(likeCountText)
-                            .monospacedDigit()
-                    }
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 12)
-                .frame(height: TopiTheme.chipHeight)
-                .contentShape(Rectangle())
+    private func half(
+        count: String?,
+        leading: CGFloat,
+        trailing: CGFloat,
+        rate: @escaping () async -> Void,
+        @ViewBuilder icon: () -> some View
+    ) -> some View {
+        Button {
+            onInteraction()
+            if !session.isSignedIn, let onSignIn {
+                onSignIn()
+                return
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isLiked ? "Remove like" : "Like")
-
-            Rectangle()
-                .fill(TopiTheme.divider)
-                .frame(width: 1, height: 18)
-
-            Button {
-                TopiHaptics.selection()
-                Task { await session.toggleDislike(for: video) }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    if let dislikeText {
-                        Text(dislikeText)
-                            .monospacedDigit()
-                    }
+            TopiHaptics.selection()
+            Task { await rate() }
+        } label: {
+            HStack(spacing: 6) {
+                icon()
+                if showsCounts, let count, !count.isEmpty {
+                    Text(count)
+                        .monospacedDigit()
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 14)
-                .frame(height: TopiTheme.chipHeight)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isDisliked ? "Remove dislike" : "Dislike")
+            .padding(.leading, leading)
+            .padding(.trailing, trailing)
+            .frame(height: onVideo ? 38 : TopiTheme.chipHeight)
+            .contentShape(Rectangle())
         }
-        .font(.topiChip)
-        .foregroundStyle(Color.primary)
-        .background(TopiTheme.chip, in: Capsule())
+        .buttonStyle(.plain)
     }
 }
 
@@ -132,7 +142,7 @@ private struct ChipLabelStyle: LabelStyle {
 
 /// Adds the video to Watch later, or takes it out, in one tap; no playlist
 /// sheet in between.
-private struct WatchLaterChip: View {
+struct WatchLaterChip: View {
     let video: YouTubeVideo
 
     @Environment(YouTubeAccountSession.self) private var session
@@ -198,4 +208,112 @@ private struct WatchLaterChip: View {
             }
         }
     }
+}
+
+/// Share, or copy the link, plain or at the current time
+struct ShareChip: View {
+    let video: YouTubeVideo
+
+    /// A link at the current time, for the share sheet
+    @State private var timedLink: SharedLink?
+
+    var body: some View {
+        Menu {
+            ShareMenuItems(video: video) { timedLink = SharedLink(url: $0) }
+        } label: {
+            Label("Share", systemImage: "arrowshape.turn.up.right")
+        }
+        .buttonStyle(.topiChip)
+        .shareSheet(for: $timedLink)
+    }
+}
+
+/// Share menu items with clean links; menus can't show a sheet, so the timed link goes to `onShareTimedLink`
+struct ShareMenuItems: View {
+    let video: YouTubeVideo
+    let onShareTimedLink: (URL) -> Void
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        if let url = Self.link(for: video.videoId) {
+            ShareLink(item: url) {
+                Label("Share…", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                copy(url, message: "Link copied")
+            } label: {
+                Label("Copy Link", systemImage: "link")
+            }
+        }
+        if !video.isLive {
+            // Read the time on tap; reading it here would redraw the menu every tick
+            Button {
+                if let link = linkAtCurrentTime() {
+                    onShareTimedLink(link.url)
+                }
+            } label: {
+                Label("Share at Current Time…", systemImage: "clock.arrow.circlepath")
+            }
+            Button {
+                if let link = linkAtCurrentTime() {
+                    copy(link.url, message: "Link at \(DurationFormat.playbackTime(TimeInterval(link.seconds))) copied")
+                }
+            } label: {
+                Label("Copy Link at Current Time", systemImage: "clock")
+            }
+        }
+    }
+
+    /// A link at the whole seconds played, or a nudge to start the video first
+    private func linkAtCurrentTime() -> (url: URL, seconds: Int)? {
+        let seconds = playerManager.currentVideo?.videoId == video.videoId ? Int(playerManager.player.positionSeconds) : 0
+        guard seconds > 0, let url = Self.link(for: video.videoId, at: seconds) else {
+            ToastCenter.shared.show("Start the video first")
+            return nil
+        }
+        return (url, seconds)
+    }
+
+    private func copy(_ url: URL, message: String) {
+        UIPasteboard.general.url = url
+        TopiHaptics.selection()
+        ToastCenter.shared.show(message, systemImage: "link")
+    }
+
+    private static func link(for videoId: String, at seconds: Int? = nil) -> URL? {
+        var components = URLComponents(string: "https://youtu.be/\(videoId)")
+        if let seconds {
+            components?.queryItems = [URLQueryItem(name: "t", value: String(seconds))]
+        }
+        return components?.url
+    }
+}
+
+/// A link worked out on tap, for the share sheet
+struct SharedLink: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+extension View {
+    /// The system share sheet for `link`, while it's set
+    func shareSheet(for link: Binding<SharedLink?>) -> some View {
+        sheet(item: link) { link in
+            ActivitySheet(items: [link.url])
+                .presentationDetents([.medium, .large])
+                .ignoresSafeArea()
+        }
+    }
+}
+
+/// The system share sheet, for a link worked out on tap
+struct ActivitySheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

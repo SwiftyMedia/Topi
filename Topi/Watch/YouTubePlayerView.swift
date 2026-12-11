@@ -19,13 +19,13 @@ struct PersistentYouTubePlayerView: View {
     @State private var showControls = true
     @State private var showVideoDetails = false
     @State private var showPlaylistPicker = false
-    @State private var showLiveChat = false
     /// Fullscreen has its own; the portrait player is never locked.
     @State private var isLocked = false
     /// The portrait player follows a swipe down before it minimizes.
     @State private var dragOffset: CGFloat = 0
-    /// Height of the page under the video, down to the screen's bottom edge.
-    @State private var belowVideoHeight: CGFloat = 0
+    /// Comments or live chat, filling the page under the video
+    @State private var openPanel: WatchPagePanel?
+    @State private var commentsModel = CommentsViewModel()
 
     var body: some View {
         if let video = playerManager.currentVideo {
@@ -34,6 +34,9 @@ struct PersistentYouTubePlayerView: View {
                     if case .failed = state {
                         playerManager.retryCurrent()
                     }
+                }
+                .onChange(of: video.videoId) {
+                    openPanel = nil
                 }
         }
     }
@@ -46,7 +49,12 @@ struct PersistentYouTubePlayerView: View {
         playerManager.isFullscreen = fullscreen
         guard fullscreen else { return }
         FullscreenPlayerPresenter.present(
-            FullscreenPlayerScreen(liveChat: playerManager.liveChatModel, onCollapse: onCollapse, onSetFullscreen: setFullscreen)
+            FullscreenPlayerScreen(
+                liveChat: playerManager.liveChatModel,
+                comments: commentsModel,
+                onCollapse: onCollapse,
+                onSetFullscreen: setFullscreen
+            )
                 .environment(playerManager)
                 .environment(session)
                 .environment(router)
@@ -103,7 +111,7 @@ struct PersistentYouTubePlayerView: View {
 
                 if playerManager.liveChat != nil {
                     Section {
-                        LiveChatPreview(model: playerManager.liveChatModel) { showLiveChat = true }
+                        LiveChatPreview(model: playerManager.liveChatModel) { open(.chat) }
                             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 16, trailing: 16))
                             .listRowSeparator(.hidden)
                     }
@@ -115,9 +123,11 @@ struct PersistentYouTubePlayerView: View {
                         CommentsView(
                             video: video,
                             commentsContinuation: playerManager.commentsContinuation,
-                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil,
-                            panelHeight: belowVideoHeight
-                        )
+                            model: commentsModel,
+                            disabledMessage: video.isLive ? playerManager.chatUnavailableMessage : nil
+                        ) {
+                            open(.comments)
+                        }
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16))
                         .listRowSeparator(.hidden)
                     }
@@ -127,9 +137,10 @@ struct PersistentYouTubePlayerView: View {
                     UpNextSection()
                 }
 
-                if !playerManager.relatedVideos.isEmpty {
+                let relatedVideos = playerManager.visibleRelatedVideos
+                if !relatedVideos.isEmpty {
                     Section {
-                        ForEach(playerManager.relatedVideos, id: \.videoId) { related in
+                        ForEach(relatedVideos, id: \.videoId) { related in
                             VideoRowView(video: related) {
                                 playerManager.playNow(related)
                             }
@@ -138,7 +149,7 @@ struct PersistentYouTubePlayerView: View {
                             .listRowBackground(Color.clear)
                             .onAppear {
                                 // Reaching the end loads the next batch.
-                                if related.videoId == playerManager.relatedVideos.last?.videoId {
+                                if related.videoId == relatedVideos.last?.videoId {
                                     Task { await playerManager.loadMoreRelated() }
                                 }
                             }
@@ -156,30 +167,70 @@ struct PersistentYouTubePlayerView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            // Panels like comments open over exactly this area, under the video.
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.height + proxy.safeAreaInsets.bottom
-            } action: { height in
-                belowVideoHeight = height
+            .accessibilityHidden(openPanel != nil)
+            .overlay {
+                panel(video: video)
             }
         }
         .background(TopiTheme.background.ignoresSafeArea())
         .offset(y: dragOffset)
-        .sheet(isPresented: $showLiveChat) {
-            LiveChatSheet(model: playerManager.liveChatModel)
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        }
         .sheet(isPresented: $showVideoDetails) {
             if let video = playerManager.currentVideo {
                 VideoDetailsSheet(video: video)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
         .sheet(isPresented: $showPlaylistPicker) {
             if let video = playerManager.currentVideo {
                 PlaylistPickerSheet(video: video)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
+    }
+}
+
+/// What fills the watch page under the video
+private enum WatchPagePanel {
+    case comments
+    case chat
+}
+
+extension PersistentYouTubePlayerView {
+    private func open(_ panel: WatchPagePanel) {
+        withAnimation(.snappy) { openPanel = panel }
+    }
+
+    private func closePanel() {
+        withAnimation(.snappy) { openPanel = nil }
+    }
+
+    /// Comments and chat share one panel, sliding up over the page
+    @ViewBuilder
+    private func panel(video: YouTubeVideo) -> some View {
+        Group {
+            switch openPanel {
+            case .comments:
+                CommentsSheetView(
+                    videoId: video.videoId,
+                    commentsContinuation: playerManager.commentsContinuation,
+                    model: commentsModel,
+                    placement: .underVideo,
+                    onClose: closePanel
+                )
+            case .chat where playerManager.liveChat != nil:
+                LiveChatPanel(
+                    model: playerManager.liveChatModel,
+                    placement: .underVideo,
+                    onClose: closePanel,
+                    onSignIn: { session.requestSignIn() }
+                )
+            case .chat, nil:
+                EmptyView()
+            }
+        }
+        .transition(.move(edge: .bottom))
     }
 }
 
@@ -193,7 +244,7 @@ extension PersistentYouTubePlayerView {
                 showVideoDetails = true
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(video.title.isEmpty ? "Untitled video" : video.title)
+                    VideoTitleText(video: video)
                         .font(.topiWatchTitle)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -268,49 +319,12 @@ extension PersistentYouTubePlayerView {
         }
     }
 
+    /// Its own view: the position it follows changes every tick, which would redraw the whole page
     private var chaptersRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(playerManager.chapters.enumerated()), id: \.offset) { index, chapter in
-                    let isActive = isChapterActive(chapter, at: index)
-                    Button {
-                        playerManager.seek(to: Double(chapter.startSeconds))
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(Self.shortTime(chapter.startSeconds))
-                                .monospacedDigit()
-                                .opacity(0.7)
-                            Text(chapter.title)
-                        }
-                    }
-                    .buttonStyle(.topiChip(selected: isActive))
-                }
-            }
-            .padding(.horizontal, TopiTheme.pagePadding)
-        }
-        .scrollIndicators(.hidden)
+        WatchChaptersRow()
     }
 
-    private func isChapterActive(_ chapter: YouTubeChapter, at index: Int) -> Bool {
-        let position = playerManager.player.positionSeconds
-        let start = Double(chapter.startSeconds)
-        let end = index + 1 < playerManager.chapters.count
-            ? Double(playerManager.chapters[index + 1].startSeconds)
-            : .greatestFiniteMagnitude
-        return position >= start && position < end
-    }
-
-    private static func shortTime(_ seconds: Int) -> String {
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let secs = seconds % 60
-        return hours > 0
-            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
-            : String(format: "%d:%02d", minutes, secs)
-    }
-
-    /// Views and when it was published, with the real date when it's known;
-    /// the channel is in the row below and likes are on the like button.
+    /// Views and publish date (the real one when known); the channel and likes show elsewhere
     private func metaLine(video: YouTubeVideo) -> String {
         var parts: [String] = []
         if let views = video.shortViewCountText ?? video.viewCountText, !views.isEmpty {
@@ -322,6 +336,64 @@ extension PersistentYouTubePlayerView {
             parts.append(published)
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The chapter chips, with the one playing selected; only its index follows playback
+private struct WatchChaptersRow: View {
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        ChapterChips(chapters: playerManager.chapters, activeIndex: activeIndex)
+            .equatable()
+    }
+
+    private var activeIndex: Int? {
+        let position = playerManager.player.positionSeconds
+        return playerManager.chapters.lastIndex { Double($0.startSeconds) <= position }
+    }
+}
+
+/// Redrawn only when the chapters or the one playing change, not on every position tick
+private struct ChapterChips: View, Equatable {
+    let chapters: [YouTubeChapter]
+    let activeIndex: Int?
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
+                    Button {
+                        playerManager.seek(to: Double(chapter.startSeconds))
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(Self.shortTime(chapter.startSeconds))
+                                .monospacedDigit()
+                                .opacity(0.7)
+                            Text(chapter.title)
+                        }
+                    }
+                    .buttonStyle(.topiChip(selected: index == activeIndex))
+                }
+            }
+            .padding(.horizontal, TopiTheme.pagePadding)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.activeIndex == rhs.activeIndex && lhs.chapters == rhs.chapters
+    }
+
+    private static func shortTime(_ seconds: Int) -> String {
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let secs = seconds % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
     }
 }
 
@@ -354,7 +426,7 @@ struct PlayerVideoLayers: View {
                 .allowsHitTesting(false)
             }
 
-            MpvPlayerView(controller: playerManager.player, isRendering: isActive)
+            MpvPlayerView(controller: playerManager.player, showsVideo: isActive)
                 .opacity(playerManager.streamTarget != nil ? 1 : 0)
 
             // One AVPlayer view, so it lives in one copy at a time.
@@ -376,6 +448,18 @@ struct PlayerVideoLayers: View {
                 onCollapse: onCollapse,
                 onSetFullscreen: onSetFullscreen
             )
+
+            if isActive, playerManager.isShowingStats {
+                // Steps aside while the controls are up, so neither covers the other
+                let controlsUp = showControls && !isLocked
+                PlayerStatsPanel(videoId: video.videoId)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .opacity(controlsUp ? 0 : 1)
+                    .allowsHitTesting(!controlsUp)
+                    .animation(.easeInOut(duration: 0.2), value: controlsUp)
+                    .transition(.opacity)
+            }
         }
     }
 }
@@ -394,14 +478,22 @@ struct PlayerControlsLayer: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            PlayerControlsOverlay(
-                video: video,
-                showControls: $showControls,
-                isLocked: $isLocked,
-                fullscreenPanel: $fullscreenPanel,
-                onCollapse: onCollapse,
-                onSetFullscreen: onSetFullscreen
-            )
+            if playerManager.isFullscreen {
+                FullscreenControlsOverlay(
+                    video: video,
+                    showControls: $showControls,
+                    isLocked: $isLocked,
+                    fullscreenPanel: $fullscreenPanel,
+                    onSetFullscreen: onSetFullscreen
+                )
+            } else {
+                PlayerControlsOverlay(
+                    video: video,
+                    showControls: $showControls,
+                    onCollapse: onCollapse,
+                    onSetFullscreen: onSetFullscreen
+                )
+            }
 
             if !playerManager.isFullscreen, !(showControls && !isLocked),
                playerManager.streamTarget != nil, showsSeekBar {

@@ -29,12 +29,23 @@ enum CommentsError: LocalizedError {
     }
 }
 
-/// Fetches YouTube comment threads via InnerTube `/next` using the WEB client.
+enum CommentsSource: Equatable {
+    /// Under a video, paged with `/next`
+    case video
+    /// On a post's own page (its `FEpost_detail` params), paged with `/browse`
+    case post(params: String)
+}
+
+/// Fetches comment threads with the WEB client, from a video's `/next` or a post's page
 final class CommentsService {
     let client: InnerTubeClient
+    let source: CommentsSource
+    /// Gets the reply params of each page's comments, by comment id
+    var onReplyParams: (([String: String]) -> Void)?
 
-    init(client: InnerTubeClient) {
+    init(client: InnerTubeClient, source: CommentsSource = .video) {
         self.client = client
+        self.source = source
     }
 
     /// Loads the first comments page. When the watch response already carried
@@ -66,6 +77,7 @@ final class CommentsService {
     func loadReplies(continuation: String) async throws -> CommentRepliesPage {
         TopiLog.comments.debug("Loading comment replies")
         let json = try await fetchContinuationJSON(continuation)
+        reportReplyParams(in: json)
         return CommentsParser.parseRepliesPage(json)
     }
 
@@ -94,6 +106,20 @@ final class CommentsService {
         if let message = Self.postFailureMessage(json) {
             throw CommentsError.rejected(message)
         }
+    }
+
+    /// Replies with a comment's `createReplyParams`; returns the new reply if the response has it
+    func postReply(params: String, text: String) async throws -> CommentItem? {
+        let json: [String: Any]
+        do {
+            json = try await client.createCommentReply(params: params, text: text, client: .web)
+        } catch {
+            throw CommentsError.underlying(error)
+        }
+        if let message = Self.postFailureMessage(json) {
+            throw CommentsError.rejected(message)
+        }
+        return CommentsParser.createdReply(in: json)
     }
 
     func updateComment(params: String, text: String) async throws {
@@ -174,7 +200,12 @@ final class CommentsService {
     private func initialCommentsToken(videoId: String) async throws -> String {
         let json: [String: Any]
         do {
-            json = try await client.next(videoId: videoId, client: .web)
+            switch source {
+            case .video:
+                json = try await client.next(videoId: videoId, client: .web)
+            case .post(let params):
+                json = try await client.browse(browseId: "FEpost_detail", params: params, client: .web)
+            }
         } catch {
             TopiLog.comments.debug("Comments token lookup failed: \(error.localizedDescription)")
             throw error
@@ -187,7 +218,14 @@ final class CommentsService {
 
     private func fetchPage(continuation: String) async throws -> CommentsPage {
         let json = try await fetchContinuationJSON(continuation)
+        reportReplyParams(in: json)
         return CommentsParser.parseCommentsPage(json)
+    }
+
+    private func reportReplyParams(in json: [String: Any]) {
+        guard let onReplyParams else { return }
+        let params = CommentsParser.replyParams(in: json)
+        if !params.isEmpty { onReplyParams(params) }
     }
 
     /// A structured server rejection (400 `error.message`) is surfaced
@@ -215,6 +253,9 @@ final class CommentsService {
     }
 
     private func fetchContinuationJSON(_ continuation: String) async throws -> [String: Any] {
-        try await client.next(continuation: continuation, client: .web)
+        switch source {
+        case .video: try await client.next(continuation: continuation, client: .web)
+        case .post: try await client.browse(continuation: continuation, client: .web)
+        }
     }
 }

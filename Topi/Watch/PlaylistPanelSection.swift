@@ -122,7 +122,7 @@ struct PlaylistPanelSection: View {
             .accessibilityLabel("Stop playing this playlist")
         }
         .padding(12)
-        .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 12))
+        .topiGlassCard(cornerRadius: 14)
     }
 
     /// "3 / 25 • Next: …"; a playlist still loading shows "25+".
@@ -134,7 +134,7 @@ struct PlaylistPanelSection: View {
         }
         if !isExpanded, playlist.videos.indices.contains(playlist.index + 1) {
             let next = playlist.videos[playlist.index + 1]
-            parts.append("Next: \(next.title.isEmpty ? "Untitled video" : next.title)")
+            parts.append("Next: \(DeArrowStore.shared.title(for: next))")
         }
         return parts.joined(separator: " • ")
     }
@@ -161,18 +161,15 @@ private struct PlaylistItemRow: View {
                 }
                 .frame(width: 24)
 
-                YouTubeVideoThumbnail(
-                    url: video.thumbnailURL.flatMap(URL.init(string:)),
-                    placeholder: "play.rectangle"
-                )
+                VideoThumbnailImage(video: video)
                 .frame(width: 100, height: 56)
                 .overlay(alignment: .bottom) {
-                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(video.title.isEmpty ? "Untitled video" : video.title)
+                    VideoTitleText(video: video)
                         .font(.subheadline.weight(isCurrent ? .semibold : .regular))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)

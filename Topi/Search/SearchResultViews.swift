@@ -99,7 +99,8 @@ struct SearchVideoShelf: View {
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
                         .frame(height: TopiTheme.pillHeight)
-                        .background(TopiTheme.chip, in: Capsule())
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, TopiTheme.pagePadding)

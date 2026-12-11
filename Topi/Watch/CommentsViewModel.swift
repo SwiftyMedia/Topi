@@ -31,6 +31,11 @@ final class CommentsViewModel {
 
     /// Injected by the owning view once the account session is available.
     var client: InnerTubeClient?
+    let source: CommentsSource
+
+    init(source: CommentsSource = .video) {
+        self.source = source
+    }
 
     private(set) var status: Status = .idle
     private(set) var items: [CommentItem] = []
@@ -40,6 +45,8 @@ final class CommentsViewModel {
     private(set) var replies: [String: [CommentItem]] = [:]
     private(set) var replyStatus: [String: RepliesStatus] = [:]
     private(set) var createCommentParams: String?
+    /// Each comment's `createReplyParams`, by id; signed out there are none
+    private(set) var replyParams: [String: String] = [:]
 
     private var topToken: String?
     private var newestToken: String?
@@ -47,10 +54,17 @@ final class CommentsViewModel {
     private var replyContinuations: [String: String] = [:]
     private var loadedVideoId: String?
     private var loadedInitialContinuation: String?
+    private var loadedSignedIn: Bool?
     private var loadTask: Task<Void, Never>?
 
     private var service: CommentsService? {
-        client.map { CommentsService(client: $0) }
+        client.map { client in
+            let service = CommentsService(client: client, source: source)
+            service.onReplyParams = { [weak self] params in
+                self?.replyParams.merge(params) { _, new in new }
+            }
+            return service
+        }
     }
 
     func canSwitch(to sort: CommentSort) -> Bool {
@@ -71,10 +85,10 @@ final class CommentsViewModel {
         await task.value
     }
 
-    /// Loads unless this video's comments are already here or on the way;
-    /// the watch page's bubble hands its model to the full panel.
-    func loadIfNeeded(videoId: String, initialContinuation: String? = nil) async {
-        if loadedVideoId == videoId, loadedInitialContinuation == initialContinuation {
+    /// Loads unless already loaded or loading, so the bubble can hand its model to the panel
+    func loadIfNeeded(videoId: String, initialContinuation: String? = nil, signedIn: Bool) async {
+        // Signed-out comments carry no tokens to comment or reply with, so signing in reloads
+        if loadedVideoId == videoId, loadedInitialContinuation == initialContinuation, loadedSignedIn == signedIn {
             switch status {
             case .loading, .ready, .loadingMore, .disabled:
                 return
@@ -82,6 +96,7 @@ final class CommentsViewModel {
                 break
             }
         }
+        loadedSignedIn = signedIn
         await load(videoId: videoId, initialContinuation: initialContinuation)
     }
 
@@ -143,8 +158,11 @@ final class CommentsViewModel {
             return
         }
 
-        guard let token = comment.replyContinuation ?? replyContinuations[comment.id], let service else {
-            replyStatus[comment.id] = .collapsed
+        guard let service else { return }
+        guard let token = comment.replyContinuation ?? replyContinuations[comment.id] else {
+            // No replies yet: show an empty thread rather than a spinner that never ends
+            replies[comment.id] = replies[comment.id] ?? []
+            replyStatus[comment.id] = .expanded
             return
         }
 
@@ -237,7 +255,7 @@ final class CommentsViewModel {
         return updated
     }
 
-    private static func adjustedLikeCount(_ text: String, delta: Int) -> String {
+    static func adjustedLikeCount(_ text: String, delta: Int) -> String {
         guard let value = compactCountValue(text) else { return text }
         return compactCountText(max(0, value + delta))
     }
@@ -377,6 +395,38 @@ final class CommentsViewModel {
         await refreshAfterPost()
     }
 
+    func canReply(to comment: CommentItem) -> Bool {
+        replyParams[comment.id] != nil
+    }
+
+    /// Replies to `target` in `thread`; a reply to a reply stays in it, and the new reply shows first
+    func postReply(to target: CommentItem, in thread: CommentItem, text: String) async throws {
+        guard let params = replyParams[target.id] ?? replyParams[thread.id], let service else {
+            throw CommentsError.rejected("Replies haven't loaded yet — try again in a moment")
+        }
+        let reply = try await service.postReply(params: params, text: text)
+        countReply(in: thread.id)
+        if let reply {
+            replies[thread.id, default: []].insert(reply, at: 0)
+            replyStatus[thread.id] = .expanded
+            return
+        }
+        // Posted, but the response had no reply to show: reload just this thread, keeping the list and sort
+        replies[thread.id] = nil
+        replyStatus[thread.id] = .collapsed
+        await toggleReplies(for: items.first { $0.id == thread.id } ?? thread)
+    }
+
+    private func countReply(in threadId: String) {
+        guard let index = items.firstIndex(where: { $0.id == threadId }) else { return }
+        items[index].replyCount += 1
+        let shown = items[index].replyCountText.trimmingCharacters(in: .whitespaces)
+        // "1.2K" stays as it is; only exact counts can be bumped
+        if let count = Int(shown.isEmpty ? "0" : shown) {
+            items[index].replyCountText = String(count + 1)
+        }
+    }
+
     private func refreshAfterPost() async {
         guard let videoId = loadedVideoId, let service else { return }
         do {
@@ -404,6 +454,7 @@ final class CommentsViewModel {
         replyStatus = [:]
         replyContinuations = [:]
         createCommentParams = nil
+        replyParams = [:]
         sort = .top
         loadedVideoId = videoId
         loadedInitialContinuation = initialContinuation

@@ -29,6 +29,41 @@ final class YouTubeSearchModel {
     }
 
     private(set) var entries: [Entry] = []
+
+    /// Results minus hidden Shorts and blocked channels/words; the last result still loads more
+    var visibleEntries: [Entry] {
+        let hidesShorts = TopiSettings.shared.hideShorts
+        let filter = ContentFilter.shared
+        return entries.compactMap { entry in
+            switch entry.item {
+            case .video(let video):
+                return (hidesShorts && video.isShort) || filter.hides(video) ? nil : entry
+            case .shelf(var shelf):
+                if hidesShorts, !shelf.videos.isEmpty, shelf.videos.allSatisfy(\.isShort) { return nil }
+                if filter.hides(shelfTitle: shelf.title) { return nil }
+                let hadVideos = !shelf.videos.isEmpty
+                shelf.videos = filter.visible(shelf.videos)
+                if hadVideos, shelf.videos.isEmpty, shelf.playlists.isEmpty { return nil }
+                return Entry(id: entry.id, item: .shelf(shelf))
+            case .channel(let channel):
+                return filter.isBlocked(channelId: channel.channelId) ? nil : entry
+            case .playlist:
+                return entry
+            }
+        }
+    }
+
+    /// Every Short found so far, for the Shorts grid, without blocked ones
+    var visibleShorts: [YouTubeVideo] {
+        let filter = ContentFilter.shared
+        return filter.visible(entries.flatMap { entry -> [YouTubeVideo] in
+            switch entry.item {
+            case .video(let video): [video]
+            case .shelf(let shelf): filter.hides(shelfTitle: shelf.title) ? [] : shelf.videos
+            case .channel, .playlist: []
+            }
+        })
+    }
     private(set) var correction: YouTubeSearchCorrection?
     private(set) var isLoading = false
     private(set) var isLoadingMore = false

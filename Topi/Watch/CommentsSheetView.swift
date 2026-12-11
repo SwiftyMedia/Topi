@@ -5,19 +5,23 @@
 //  Created by 686udjie on 28/11/2026.
 //
 
+import os
 import SwiftUI
 import SwiftyTube
 
-/// The full comments panel, laid out like YouTube's: "Comments" and the
-/// count, Top / Newest chips, the list, and the composer pinned to the
-/// bottom. "N replies" opens that thread on its own page in the panel.
+/// The full comments panel, laid out like YouTube's; under the video, beside it in fullscreen, a sheet in Shorts
 struct CommentsSheetView: View {
     let videoId: String
     let commentsContinuation: String?
+    let placement: WatchPanelPlacement
+    /// Closes the panel; a sheet dismisses itself when nil
+    var onClose: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(YouTubeAccountSession.self) private var session
+    @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(AppRouter.self) private var router
 
     @State private var model: CommentsViewModel
     @State private var path: [CommentThreadRoute] = []
@@ -25,14 +29,39 @@ struct CommentsSheetView: View {
     @State private var postError: String?
     @State private var commentText = ""
     @State private var editingComment: CommentItem?
+    /// The reply being answered on the thread page; nil answers the thread's comment
+    @State private var replyingTo: CommentItem?
+    /// The "@handle " put in the field for a reply to a reply
+    @State private var replyPrefill = ""
     @State private var reportingComment: CommentItem?
+    @State private var handleLookup: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
+    /// How far the panel under the video is being dragged down to close
+    @State private var closeDragOffset: CGFloat = 0
 
     /// Pass the watch page's model to reuse comments it already loaded.
-    init(videoId: String, commentsContinuation: String?, model: CommentsViewModel? = nil) {
+    init(
+        videoId: String,
+        commentsContinuation: String?,
+        model: CommentsViewModel? = nil,
+        placement: WatchPanelPlacement = .sheet,
+        onClose: (() -> Void)? = nil
+    ) {
         self.videoId = videoId
         self.commentsContinuation = commentsContinuation
+        self.placement = placement
+        self.onClose = onClose
         _model = State(initialValue: model ?? CommentsViewModel())
+    }
+
+    private var isInPlace: Bool { placement != .sheet }
+
+    private func close() {
+        if let onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
     }
 
     var body: some View {
@@ -44,25 +73,33 @@ struct CommentsSheetView: View {
                         model: model,
                         commentId: route.commentId,
                         actions: rowActions,
-                        onClose: { dismiss() }
+                        placement: placement,
+                        dragOffset: $closeDragOffset,
+                        onClose: close
                     )
                 }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Replies can't be posted from here, but an edit started on the
-            // thread page still needs the field.
-            if path.isEmpty || editingComment != nil {
-                composerBar
-            }
+            composerBar
         }
+        .onChange(of: path) {
+            // Leaving a thread drops its reply target
+            guard threadId == nil else { return }
+            clearReplyTarget()
+        }
+        .watchPanelSurface(placement, dragOffset: closeDragOffset)
+        .environment(\.openURL, OpenURLAction { url in
+            handleLink(url)
+        })
         .presentationDragIndicator(.visible)
+        .onDisappear { handleLookup?.cancel() }
         .sheet(item: $reportingComment) { comment in
             ReportCommentSheet(comment: comment, client: session.client)
                 .presentationDetents([.medium, .large])
         }
-        .task(id: videoId) {
+        .task(id: "\(videoId)#\(session.isSignedIn)") {
             model.client = session.client
-            await model.loadIfNeeded(videoId: videoId, initialContinuation: commentsContinuation)
+            await model.loadIfNeeded(videoId: videoId, initialContinuation: commentsContinuation, signedIn: session.isSignedIn)
         }
     }
 
@@ -71,30 +108,18 @@ struct CommentsSheetView: View {
             header
             content
         }
-        .background(TopiTheme.raised.ignoresSafeArea())
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Comments")
-                        .font(.system(size: 20, weight: .bold))
-                    if let count = model.totalCountText, !count.isEmpty {
-                        Text(count)
-                            .font(.system(size: 15))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                PanelCloseButton { dismiss() }
-            }
-            .padding(.horizontal, TopiTheme.pagePadding)
-            .padding(.top, 22)
-            .padding(.bottom, 12)
-
+        WatchPanelHeader(
+            title: "Comments",
+            subtitle: model.totalCountText,
+            placement: placement,
+            dragOffset: $closeDragOffset,
+            onClose: close
+        ) {
             HStack(spacing: 8) {
                 ForEach(CommentSort.allCases) { sort in
                     Button(sort.title) {
@@ -108,10 +133,6 @@ struct CommentsSheetView: View {
             }
             .padding(.horizontal, TopiTheme.pagePadding)
             .padding(.bottom, 12)
-
-            Rectangle()
-                .fill(TopiTheme.divider)
-                .frame(height: 1)
         }
     }
 
@@ -182,6 +203,7 @@ struct CommentsSheetView: View {
                 }
             }
             .padding(.vertical, 4)
+            .watchPanelPullToClose(placement, dragOffset: $closeDragOffset, onClose: close)
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -192,9 +214,19 @@ struct CommentsSheetView: View {
             onVote: { vote($0, $1) },
             onEdit: { beginEditing($0) },
             onDelete: { model.delete($0) },
-            onReport: { reportingComment = $0 }
+            onReport: { reportingComment = $0 },
+            onReply: { beginReply(to: $0) },
+            canReply: { model.canReply(to: $0) }
         )
     }
+
+    private var threadId: String? { path.last?.commentId }
+
+    private var threadComment: CommentItem? {
+        threadId.flatMap { id in model.items.first { $0.id == id } }
+    }
+
+    private var isReplying: Bool { threadId != nil && editingComment == nil }
 
     // MARK: - Composer
 
@@ -209,7 +241,9 @@ struct CommentsSheetView: View {
             if session.isSignedIn {
                 commentField
             } else {
-                signInField
+                PanelSignInBar(title: threadId == nil ? "Sign in to comment" : "Sign in to reply") {
+                    session.requestSignIn()
+                }
             }
             if let postError {
                 Text(postError)
@@ -219,84 +253,44 @@ struct CommentsSheetView: View {
                     .padding(.bottom, 8)
             }
         }
-        .background(TopiTheme.raised.ignoresSafeArea(edges: .bottom))
+        .watchPanelBar(placement)
     }
 
     private var commentField: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Button(action: openOwnProfile) {
-                AvatarView(urlString: session.account?.thumbnailUrl, size: 32)
+        PanelComposerField(
+            placeholder: composerPlaceholder,
+            text: $commentText,
+            isSending: isPosting,
+            sendLabel: editingComment != nil ? "Save comment" : (isReplying ? "Post reply" : "Post comment"),
+            sendSymbol: editingComment == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill",
+            focus: $composerFocused,
+            onAvatarTap: openOwnProfile,
+            onSend: submitComment
+        ) {
+            if editingComment != nil {
+                cancelButton("Cancel editing", action: cancelEditing)
+            } else if isReplying, replyingTo != nil {
+                cancelButton("Cancel reply", action: clearReplyTarget)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Your channel")
-
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(
-                    editingComment == nil ? "Add a comment…" : "Edit your comment",
-                    text: $commentText,
-                    axis: .vertical
-                )
-                .font(.system(size: 15))
-                .lineLimit(1...5)
-                .focused($composerFocused)
-                .submitLabel(.send)
-                .disabled(isPosting)
-                .onSubmit { submitComment() }
-                .padding(.vertical, 7)
-
-                if editingComment != nil {
-                    Button(action: cancelEditing) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, 5)
-                    .accessibilityLabel("Cancel editing")
-                }
-
-                if isPosting {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(.bottom, 8)
-                } else if !trimmedComment.isEmpty {
-                    Button(action: submitComment) {
-                        Image(systemName: editingComment == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(TopiTheme.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, 2)
-                    .accessibilityLabel(editingComment == nil ? "Post comment" : "Save comment")
-                }
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 6)
-            .padding(.vertical, 2)
-            .background(TopiTheme.chip, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
         }
-        .padding(.horizontal, TopiTheme.pagePadding)
-        .padding(.vertical, 10)
     }
 
-    /// Signed out: the same bar, which asks you to sign in.
-    private var signInField: some View {
-        Button {
-            session.requestSignIn()
-        } label: {
-            HStack(spacing: 10) {
-                AvatarView(url: nil, size: 32)
-                Text("Sign in to comment")
-                    .font(.system(size: 15))
-                    .foregroundStyle(TopiTheme.textSecondary)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                    .background(TopiTheme.chip, in: Capsule())
-            }
-            .padding(.horizontal, TopiTheme.pagePadding)
-            .padding(.vertical, 10)
+    private func cancelButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(TopiTheme.textSecondary)
         }
         .buttonStyle(.plain)
+        .padding(.bottom, 5)
+        .accessibilityLabel(label)
+    }
+
+    private var composerPlaceholder: String {
+        if editingComment != nil { return "Edit your comment" }
+        guard isReplying else { return "Add a comment…" }
+        if let replyingTo { return "Reply to \(replyingTo.author.name)" }
+        return "Add a reply…"
     }
 
     /// Quick reactions above the field while you type, as on YouTube.
@@ -329,18 +323,29 @@ struct CommentsSheetView: View {
         let text = trimmedComment
         guard !text.isEmpty, !isPosting else { return }
         let target = editingComment
+        let thread = isReplying ? threadComment : nil
+        // On a thread page only ever reply; never let a reply go out as a top-level comment
+        if isReplying, thread == nil {
+            postError = "This comment is gone"
+            return
+        }
+        let replyTarget = replyingTo ?? thread
         isPosting = true
         postError = nil
         Task {
             do {
                 if let target {
                     try await model.edit(target, text: text)
+                } else if let thread, let replyTarget {
+                    try await model.postReply(to: replyTarget, in: thread, text: text)
                 } else {
                     try await model.postComment(text)
                 }
                 isPosting = false
                 commentText = ""
                 editingComment = nil
+                replyingTo = nil
+                replyPrefill = ""
                 composerFocused = false
             } catch {
                 isPosting = false
@@ -355,6 +360,36 @@ struct CommentsSheetView: View {
         commentText = CommentsParser.plainText(for: comment.runs)
         postError = nil
         composerFocused = true
+    }
+
+    /// In the list a reply opens the thread; inside it, replying to a reply starts with their @handle
+    private func beginReply(to comment: CommentItem) {
+        guard session.isSignedIn else {
+            session.requestSignIn()
+            return
+        }
+        if editingComment != nil { cancelEditing() }
+        clearReplyTarget()
+        postError = nil
+        if threadId == nil {
+            path.append(CommentThreadRoute(commentId: comment.id))
+        } else if comment.id != threadId {
+            replyingTo = comment
+            let handle = comment.author.name
+            if handle.hasPrefix("@"), !handle.contains(" "), !commentText.hasPrefix(handle) {
+                replyPrefill = handle + " "
+                commentText = replyPrefill + commentText
+            }
+        }
+        composerFocused = true
+    }
+
+    private func clearReplyTarget() {
+        if !replyPrefill.isEmpty, commentText.hasPrefix(replyPrefill) {
+            commentText.removeFirst(replyPrefill.count)
+        }
+        replyingTo = nil
+        replyPrefill = ""
     }
 
     private func cancelEditing() {
@@ -372,16 +407,74 @@ struct CommentsSheetView: View {
         Task { await model.vote(comment, direction) }
     }
 
+    /// Timestamps seek the playing video; YouTube links open in Topi, anything else in the browser
+    private func handleLink(_ url: URL) -> OpenURLAction.Result {
+        let currentVideoId = playerManager.currentVideo?.videoId ?? videoId
+        switch DescriptionLinks.action(for: url, currentVideoId: currentVideoId) {
+        case .seek(let seconds):
+            TopiHaptics.selection()
+            playerManager.seek(to: Double(seconds))
+        case .playVideo(let videoId, let startSeconds):
+            if !isInPlace {
+                close()
+            }
+            playerManager.playNow(YouTubeVideo(videoId: videoId, title: ""), startAt: startSeconds.map(Double.init))
+        case .openChannel(let channelId):
+            showChannel(channelId)
+        case .openURL(let url) where DescriptionLinks.isChannelHandle(url):
+            openChannel(at: url)
+        case .openHashtag(let tag, let params):
+            close()
+            playerManager.isFullscreen = false
+            router.openPage(HashtagRoute(tag: tag, params: params), player: playerManager)
+        case .openPlaylist, .openURL, nil:
+            return .systemAction
+        }
+        return .handled
+    }
+
     private func openAuthor(_ author: CommentAuthor) {
         guard let url = author.channelURL.flatMap(URL.init(string:)) else { return }
-        openURL(url)
+        openChannel(at: url)
     }
 
     /// The composer's picture opens your own channel.
     private func openOwnProfile() {
-        guard let channelId = session.account?.channelId,
-              let url = URL(string: "https://www.youtube.com/channel/\(channelId)") else { return }
-        openURL(url)
+        guard let channelId = session.account?.channelId else { return }
+        showChannel(channelId)
+    }
+
+    /// Channel links open in Topi, an @handle is looked up first; anything else goes to the browser
+    private func openChannel(at url: URL) {
+        if case .openChannel(let channelId) = DescriptionLinks.action(for: url, currentVideoId: videoId) {
+            showChannel(channelId)
+        } else if DescriptionLinks.isChannelHandle(url) {
+            // One lookup at a time, dropped if the panel closes first
+            guard handleLookup == nil else { return }
+            handleLookup = Task {
+                defer { handleLookup = nil }
+                do {
+                    let channelId = try await session.client.resolveChannelId(url.absoluteString, client: .web)
+                    guard !Task.isCancelled else { return }
+                    if let channelId {
+                        showChannel(channelId)
+                    } else {
+                        openURL(url)
+                    }
+                } catch {
+                    TopiLog.comments.error("Couldn't look up \(url.absoluteString): \(error.localizedDescription)")
+                }
+            }
+        } else {
+            openURL(url)
+        }
+    }
+
+    /// Closes the panel and shows the channel in the tab under the player
+    private func showChannel(_ channelId: String) {
+        close()
+        playerManager.isFullscreen = false
+        router.openChannel(ChannelRoute(channelId: channelId), player: playerManager)
     }
 }
 
@@ -397,6 +490,9 @@ private struct CommentThreadPage: View {
     let model: CommentsViewModel
     let commentId: String
     let actions: CommentRowActions
+    let placement: WatchPanelPlacement
+    /// The panel's, so pulling down from the top closes the whole panel
+    @Binding var dragOffset: CGFloat
     let onClose: () -> Void
 
     var body: some View {
@@ -407,11 +503,12 @@ private struct CommentThreadPage: View {
                         CommentRow(comment: comment, startsExpanded: true, actions: actions)
                             .padding(.horizontal, TopiTheme.pagePadding)
                             .padding(.vertical, 14)
-                            .background(TopiTheme.surface)
+                            .background(Color.primary.opacity(0.05))
 
                         replies(for: comment)
                     }
                     .padding(.bottom, 12)
+                    .watchPanelPullToClose(placement, dragOffset: $dragOffset, onClose: onClose)
                 }
                 .task(id: commentId) {
                     switch model.replyStatus[comment.id] ?? .collapsed {
@@ -425,7 +522,6 @@ private struct CommentThreadPage: View {
                 TopiMessageView(title: "This comment is gone", systemImage: "bubble.left")
             }
         }
-        .background(TopiTheme.raised.ignoresSafeArea())
         .navigationTitle("Replies")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -471,22 +567,5 @@ private struct CommentThreadPage: View {
                     .padding(.vertical, 16)
             }
         }
-    }
-}
-
-/// The round × at the end of a panel header.
-private struct PanelCloseButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Color.primary)
-                .frame(width: 30, height: 30)
-                .background(TopiTheme.chip, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Close")
     }
 }

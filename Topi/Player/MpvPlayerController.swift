@@ -6,13 +6,13 @@
 //
 
 import AVFAudio
-import GLKit
-import Libmpv
+import AVFoundation
+import CoreMedia
+import Darwin
+import MPVKit
 import Observation
-import OpenGLES
 import OSLog
 import SwiftUI
-import Darwin
 
 enum MpvPlaybackState: Equatable {
     case idle
@@ -21,11 +21,13 @@ enum MpvPlaybackState: Equatable {
     case playing
     case paused
     case failed(String)
+
+    var isPlaying: Bool { self == .playing }
+    /// Loading or buffering, while a spinner shows
+    var isWaiting: Bool { self == .loading || self == .buffering }
 }
 
-/// Plays the video in mpv's place for a while: AVPlayer, for picture in
-/// picture and AirPlay, which mpv's OpenGL output can't do. It never
-/// reports `.failed`; it hands back instead.
+/// Stands in for mpv while AVPlayer has the video for AirPlay; never reports `.failed`, hands back instead
 @MainActor
 protocol PlaybackStandIn: AnyObject {
     var state: MpvPlaybackState { get }
@@ -35,22 +37,58 @@ protocol PlaybackStandIn: AnyObject {
     func resume()
     func seek(to seconds: Double)
     func setSpeed(_ speed: Double)
+    func setVolumeGain(_ decibels: Double)
 }
 
 @MainActor
 @Observable
 final class MpvPlayerController {
-    private(set) var state: MpvPlaybackState = .idle
+    private(set) var state: MpvPlaybackState = .idle {
+        didSet {
+            if state != oldValue { onStateChange?(state) }
+        }
+    }
+    @ObservationIgnored var onStateChange: ((MpvPlaybackState) -> Void)?
     private(set) var positionSeconds: Double = 0
     private(set) var durationSeconds: Double = 0
 
-    let glContext: EAGLContext = EAGLContext(api: .openGLES2)!
+    /// mpv draws into this layer (`vo=avfoundation`); it moves between surfaces and feeds picture in picture
+    let videoView = MpvVideoView()
+    let pictureInPicture = MpvPictureInPicture()
+    /// Picture in picture attaches once the video shows (main player only, not Shorts)
+    var allowsPictureInPicture = false
+    /// May open picture in picture by itself when the app goes to the background mid-video
+    var allowsAutomaticPictureInPicture = false
+    /// A live stream has no end for picture in picture's progress bar
+    var isLive = false
 
-    private var handle: OpaquePointer?
-    private(set) var renderContext: OpaquePointer?
+    // Shut down in deinit, so outside the main actor; unobserved, or Observation drops the nonisolated
+    @ObservationIgnored nonisolated(unsafe) private var handle: OpaquePointer?
+    @ObservationIgnored nonisolated(unsafe) private var eventTimer: Timer?
+    /// The layer mpv draws into, kept for deinit, which can't reach the main-actor view
+    @ObservationIgnored nonisolated(unsafe) private var mpvLayer: AVSampleBufferDisplayLayer?
     private var pendingTarget: String?
     private var isConfigured = false
-    private var eventTimer: Timer?
+    /// Paces the layer's frames and picture in picture's progress
+    private var timebase: CMTimebase?
+    private var speed: Double = 1
+    /// Steady volume's gain, in dB
+    private var volumeGain: Double = 0
+    private var decoderResets = 0
+    @ObservationIgnored nonisolated(unsafe) private var flushObserver: NSObjectProtocol?
+    /// Quiet ticks in a row with nothing loaded; a second of them stops polling until mpv is given a file
+    @ObservationIgnored private var idleTicks = 0
+    /// Surfaces that want the video, oldest first; the newest shows it
+    @ObservationIgnored private var videoHosts: [WeakView] = []
+
+    /// VideoToolbox hands frames straight to the layer; the simulator has no hardware decoder
+    private static let hardwareDecoding: String = {
+        #if targetEnvironment(simulator)
+        "no"
+        #else
+        "videotoolbox"
+        #endif
+    }()
     /// Pause intent survives `configure()`: a preload that pauses before the
     /// GL view exists must still start paused once the pending target loads.
     private var wantsPaused = false
@@ -73,6 +111,46 @@ final class MpvPlayerController {
         let language: String?
     }
 
+    init() {
+        setUpTimebase()
+        pictureInPicture.isPaused = { [weak self] in
+            guard let self else { return true }
+            return self.state == .paused || self.state == .idle
+        }
+        pictureInPicture.timeRange = { [weak self] in
+            guard let self, !self.isLive else {
+                return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+            }
+            let duration = self.durationSeconds > 0
+                ? CMTime(seconds: self.durationSeconds, preferredTimescale: 1000)
+                : .positiveInfinity
+            return CMTimeRange(start: .zero, duration: duration)
+        }
+        // iOS drops the hardware decoder in the background; the layer shows nothing until it restarts
+        flushObserver = NotificationCenter.default.addObserver(
+            forName: .AVSampleBufferDisplayLayerRequiresFlushToResumeDecodingDidChange,
+            object: videoView.displayLayer,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resetDecoderIfNeeded() }
+        }
+    }
+
+    deinit {
+        if let flushObserver {
+            NotificationCenter.default.removeObserver(flushObserver)
+        }
+        eventTimer?.invalidate()
+        guard let handle else { return }
+        // mpv holds the layer unretained, so it stays until mpv is gone
+        nonisolated(unsafe) let mpv = handle
+        nonisolated(unsafe) let layer = mpvLayer
+        DispatchQueue.global(qos: .utility).async {
+            mpv_terminate_destroy(mpv)
+            withExtendedLifetime(layer) {}
+        }
+    }
+
     func configure() {
         guard !isConfigured else { return }
         isConfigured = true
@@ -88,14 +166,21 @@ final class MpvPlayerController {
         }
         self.handle = handle
 
-        setOption("vo", value: "libmpv")
-        setOption("gpu-api", value: "opengl")
-        setOption("hwdec", value: "no")
+        mpvLayer = videoView.displayLayer
+        var layerPointer = Int64(Int(bitPattern: Unmanaged.passUnretained(videoView.displayLayer).toOpaque()))
+        _ = mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerPointer)
+        setOption("vo", value: "avfoundation")
+        // Subtitles burned into the frames for picture in picture; this mode never blocks the main thread
+        setOption("avfoundation-composite-osd", value: "yes")
+        setOption("hwdec", value: Self.hardwareDecoding)
+        setOption("hwdec-codecs", value: "all")
+        setOption("hwdec-software-fallback", value: "yes")
         setOption("audio-client-name", value: "Topi")
         setOption("terminal", value: "no")
         setOption("input-default-bindings", value: "no")
         setOption("input-cursor", value: "no")
         setOption("osd-level", value: "0")
+        setOption("volume-gain", value: String(format: "%.2f", volumeGain))
         _ = mpv_request_log_messages(handle, "error")
         observeProperty("paused-for-cache", format: MPV_FORMAT_FLAG, id: 1)
 
@@ -105,14 +190,6 @@ final class MpvPlayerController {
             return
         }
 
-        eventTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.pollEvents()
-            }
-        }
-
-        attachRenderContext()
-
         if let pendingTarget {
             play(target: pendingTarget, startAt: pendingStartPosition, hlsBitrate: pendingHLSBitrate)
         }
@@ -121,95 +198,17 @@ final class MpvPlayerController {
         }
     }
 
-    func attachRenderContext() {
-        guard renderContext == nil, handle != nil else { return }
-        guard let context = createRenderContext() else {
-            state = .failed("Couldn’t create the MPV renderer.")
-            return
-        }
-        renderContext = context
-    }
-
-    /// Creates an independent mpv render context on the same handle, used by
-    /// the floating mini player so it can show live video while the full
-    /// player is collapsed. Callers must pair it with `freeRenderContext`.
-    func makeRenderContext() -> OpaquePointer? {
-        createRenderContext()
-    }
-
-    func freeRenderContext(_ context: OpaquePointer) {
-        mpv_render_context_free(context)
-    }
-
-    private func createRenderContext() -> OpaquePointer? {
-        guard let handle else { return nil }
-        EAGLContext.setCurrent(glContext)
-
-        var initParams = mpv_opengl_init_params(
-            get_proc_address: mpvGetProcAddress,
-            get_proc_address_ctx: nil
-        )
-        var context: OpaquePointer?
-        let result = "opengl".withCString { apiType in
-            withUnsafeMutablePointer(to: &initParams) { initPointer in
-                var parameters = [
-                    mpv_render_param(
-                        type: MPV_RENDER_PARAM_API_TYPE,
-                        data: UnsafeMutableRawPointer(mutating: apiType)
-                    ),
-                    mpv_render_param(
-                        type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
-                        data: UnsafeMutableRawPointer(initPointer)
-                    ),
-                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
-                ]
-                return mpv_render_context_create(&context, handle, &parameters)
-            }
-        }
-        guard result >= 0 else {
-            TopiLog.player.error("MPV renderer creation failed: \(String(cString: mpv_error_string(result)), privacy: .public)")
-            return nil
-        }
-        return context
-    }
-
-    func render(width: Int, height: Int, framebuffer framebufferID: Int32, in context: OpaquePointer? = nil) {
-        guard let renderContext = context ?? self.renderContext, width > 0, height > 0 else { return }
-
-        let targetFramebuffer = framebufferID
-        // GL_RGBA8 (0x8058) matches the GLKView's RGBA8888 drawable; passing 0
-        // made libmpv query an invalid enum on some drivers (INVALID_ENUM).
-        var framebuffer = mpv_opengl_fbo(
-            fbo: targetFramebuffer,
-            w: Int32(width),
-            h: Int32(height),
-            internal_format: 0x8058
-        )
-        var flipY: Int32 = 1
-        withUnsafeMutablePointer(to: &framebuffer) { framebufferPointer in
-            withUnsafeMutablePointer(to: &flipY) { flipPointer in
-                var parameters = [
-                    mpv_render_param(
-                        type: MPV_RENDER_PARAM_OPENGL_FBO,
-                        data: UnsafeMutableRawPointer(framebufferPointer)
-                    ),
-                    mpv_render_param(
-                        type: MPV_RENDER_PARAM_FLIP_Y,
-                        data: UnsafeMutableRawPointer(flipPointer)
-                    ),
-                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
-                ]
-                let updateFlags = mpv_render_context_update(renderContext)
-                let renderResult = mpv_render_context_render(renderContext, &parameters)
-                if renderResult < 0 {
-                    TopiLog.player.error(
-                        "MPV render failed size=\(width)x\(height) fbo=\(targetFramebuffer) flags=\(updateFlags) result=\(renderResult)"
-                    )
-                }
-                mpv_render_context_report_swap(renderContext)
-            }
-        }
-        pollEvents()
+    private func setUpTimebase() {
+        var timebase: CMTimebase?
+        guard CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &timebase
+        ) == noErr, let timebase else { return }
+        CMTimebaseSetTime(timebase, time: .zero)
+        CMTimebaseSetRate(timebase, rate: 0)
+        videoView.displayLayer.controlTimebase = timebase
+        self.timebase = timebase
     }
 
     func play(url: URL) {
@@ -229,6 +228,12 @@ final class MpvPlayerController {
         }
 
         state = standIn?.state ?? .loading
+        startPolling()
+        // The hardware decoder gets another go after giving up on the last file
+        if decoderResets >= 3 {
+            decoderResets = 0
+            setProperty("hwdec", value: Self.hardwareDecoding)
+        }
         // mpv picks the highest variant at or under this rate. +1 so the
         // exact variant still qualifies if the comparison is strict.
         setProperty("hls-bitrate", value: hlsBitrate.map { String($0 + 1) } ?? "max")
@@ -249,6 +254,7 @@ final class MpvPlayerController {
     }
 
     func pause() {
+        defer { syncPresentation() }
         if let standIn {
             standIn.pause()
             state = .paused
@@ -260,6 +266,7 @@ final class MpvPlayerController {
     }
 
     func resume() {
+        defer { syncPresentation() }
         if let standIn {
             standIn.resume()
             state = .playing
@@ -268,6 +275,7 @@ final class MpvPlayerController {
         wantsPaused = false
         setProperty("pause", value: "no")
         state = .playing
+        startPolling()
     }
 
     // MARK: - Stand-in
@@ -277,7 +285,9 @@ final class MpvPlayerController {
     func handOff(to standIn: any PlaybackStandIn) {
         setProperty("pause", value: "yes")
         self.standIn = standIn
+        standIn.setVolumeGain(volumeGain)
         syncWithStandIn()
+        startPolling()
     }
 
     /// mpv carries on, from `position` when given (in seconds), playing or
@@ -312,14 +322,15 @@ final class MpvPlayerController {
 
     private func syncWithStandIn() {
         guard let standIn else { return }
-        state = standIn.state
-        positionSeconds = standIn.positionSeconds
-        if standIn.durationSeconds > 0 {
+        // Only real changes, so views following these don't redraw every tick
+        if state != standIn.state { state = standIn.state }
+        if positionSeconds != standIn.positionSeconds { positionSeconds = standIn.positionSeconds }
+        if standIn.durationSeconds > 0, durationSeconds != standIn.durationSeconds {
             durationSeconds = standIn.durationSeconds
         }
     }
 
-    /// Loop the current file (Shorts). `loop-file=inf` repeats until stopped.
+    /// Loops the current file (Shorts, Loop video); `loop-file=inf` repeats until stopped
     func setLooping(_ enabled: Bool) {
         setProperty("loop-file", value: enabled ? "inf" : "no")
     }
@@ -327,14 +338,23 @@ final class MpvPlayerController {
     /// Crops the picture to fill the view (pinch to zoom) instead of
     /// letterboxing it.
     func setZoomToFill(_ fill: Bool) {
-        setProperty("panscan", value: fill ? "1" : "0")
+        videoView.displayLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
     }
 
     /// Playback rate. mpv accepts 0.25–3.0 for normal audio/video playback.
     func setSpeed(_ speed: Double) {
         let clamped = min(max(speed, 0.25), 3)
+        self.speed = clamped
         setProperty("speed", value: String(format: "%.2f", clamped))
         standIn?.setSpeed(clamped)
+        syncPresentation()
+    }
+
+    /// Turns the sound down (or up) by `decibels` on top of the volume, for Steady volume
+    func setVolumeGain(_ decibels: Double) {
+        volumeGain = decibels
+        setProperty("volume-gain", value: String(format: "%.2f", decibels))
+        standIn?.setVolumeGain(decibels)
     }
 
     /// Loads an external subtitle (WebVTT/timedtext) and selects it.
@@ -407,6 +427,22 @@ final class MpvPlayerController {
         state = standIn?.state ?? .idle
     }
 
+    /// Saves the current frame (no subtitles) to `url`; false while AVPlayer has the video or nothing is loaded
+    func saveScreenshot(to url: URL) async -> Bool {
+        guard standIn == nil, hasLoadedFile, let handle else { return false }
+        nonisolated(unsafe) let mpv = handle
+        let path = url.path
+        // Encoding a frame takes a moment, so it's off the main thread
+        return await Task.detached {
+            let arguments = ["screenshot-to-file", path, "video"]
+            var pointers: [UnsafePointer<CChar>?] = arguments.map { strdup($0).map { UnsafePointer($0) } }
+            defer { pointers.forEach { free(UnsafeMutablePointer(mutating: $0)) } }
+            pointers.append(nil)
+            let result = pointers.withUnsafeMutableBufferPointer { mpv_command(mpv, $0.baseAddress) }
+            return result >= 0
+        }.value
+    }
+
     private func setOption(_ name: String, value: String) {
         guard let handle else { return }
         name.withCString { cName in
@@ -450,17 +486,38 @@ final class MpvPlayerController {
             _ = mpv_observe_property(handle, id, cName, format)
         }
     }
+}
+
+// MARK: - Events
+
+extension MpvPlayerController {
+    private func startPolling() {
+        idleTicks = 0
+        guard eventTimer == nil, handle != nil else { return }
+        eventTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollEvents()
+            }
+        }
+    }
+
+    private func stopPolling() {
+        eventTimer?.invalidate()
+        eventTimer = nil
+    }
 
     private func pollEvents() {
-        updatePlaybackPosition()
         guard let handle else { return }
+        var hadEvents = false
         while let event = mpv_wait_event(handle, 0), event.pointee.event_id != MPV_EVENT_NONE {
+            hadEvents = true
             switch event.pointee.event_id {
             case MPV_EVENT_START_FILE:
                 hasLoadedFile = false
                 state = .loading
             case MPV_EVENT_FILE_LOADED:
                 hasLoadedFile = true
+                decoderResets = 0
                 state = .playing
                 if let startPosition = pendingStartPosition {
                     pendingStartPosition = nil
@@ -513,7 +570,99 @@ final class MpvPlayerController {
                 break
             }
         }
-        syncWithStandIn()
+        // Paused or stopped, the position only moves with a seek or a new file, which come with events
+        if standIn != nil || hadEvents || state == .playing || state == .buffering {
+            updatePlaybackPosition()
+            syncPresentation()
+        }
+        stopPollingIfIdle(hadEvents: hadEvents)
+    }
+
+    /// Polling stops a quiet second after playback stops or fails; `play` starts it again
+    private func stopPollingIfIdle(hadEvents: Bool) {
+        let isStopped: Bool
+        switch state {
+        case .idle, .failed: isStopped = true
+        case .loading, .buffering, .playing, .paused: isStopped = false
+        }
+        guard isStopped, standIn == nil, !hadEvents else {
+            idleTicks = 0
+            return
+        }
+        idleTicks += 1
+        if idleTicks >= 10 {
+            stopPolling()
+        }
+    }
+
+    // MARK: - Video surfaces
+
+    /// Shows the video in `host`, unless a newer surface already shows it
+    func showVideo(in host: UIView) {
+        videoHosts.removeAll { $0.view == nil }
+        guard !videoHosts.contains(where: { $0.view === host }) else { return }
+        videoHosts.append(WeakView(view: host))
+        place(in: host)
+    }
+
+    /// Hands the video back to the newest surface still asking for it
+    func hideVideo(in host: UIView) {
+        let wasShowing = videoView.superview === host
+        videoHosts.removeAll { $0.view == nil || $0.view === host }
+        if wasShowing, let previous = videoHosts.last?.view {
+            place(in: previous)
+        }
+    }
+
+    private func place(in host: UIView) {
+        videoView.removeFromSuperview()
+        videoView.frame = host.bounds
+        videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(videoView)
+    }
+
+    // MARK: - Layer and picture in picture
+
+    /// Keeps the layer's clock on mpv's position and pace, and picture in picture in step
+    private func syncPresentation() {
+        let isPlaying = standIn == nil && state == .playing
+        if let timebase {
+            let rate = isPlaying ? speed : 0
+            let rateChanged = CMTimebaseGetRate(timebase) != rate
+            if rateChanged {
+                CMTimebaseSetRate(timebase, rate: rate)
+            }
+            let clock = CMTimebaseGetTime(timebase).seconds
+            if !clock.isFinite || abs(clock - positionSeconds) > 0.5 {
+                CMTimebaseSetTime(timebase, time: CMTime(seconds: positionSeconds, preferredTimescale: 1000))
+            }
+            if rateChanged {
+                pictureInPicture.invalidatePlaybackState()
+            }
+        }
+        guard allowsPictureInPicture else { return }
+        // AVKit wants the layer on screen with a picture before it allows picture in picture
+        if !pictureInPicture.isAttached, hasLoadedFile, videoView.window != nil,
+           videoView.displayLayer.isReadyForDisplay {
+            pictureInPicture.attach(to: videoView.displayLayer)
+        }
+        let startsAutomatically = allowsAutomaticPictureInPicture && isPlaying
+        if pictureInPicture.startsAutomatically != startsAutomatically {
+            pictureInPicture.startsAutomatically = startsAutomatically
+        }
+    }
+
+    /// Restarts the hardware decoder when the layer can't show frames; after three tries it stays in software until the next file
+    private func resetDecoderIfNeeded() {
+        // mpv feeds the layer itself, not its renderer, so the layer's deprecated flag counts
+        guard videoView.displayLayer.value(forKey: "requiresFlushToResumeDecoding") as? Bool == true,
+              hasLoadedFile, decoderResets < 3 else { return }
+        decoderResets += 1
+        TopiLog.player.error("Video decoder stopped; starting it over (\(self.decoderResets, privacy: .public))")
+        setProperty("hwdec", value: "no")
+        if decoderResets < 3 {
+            setProperty("hwdec", value: Self.hardwareDecoding)
+        }
     }
 
     private func updatePlaybackPosition() {
@@ -522,10 +671,10 @@ final class MpvPlayerController {
             return
         }
         guard let handle else { return }
-        if let raw = propertyString("time-pos", handle: handle).flatMap(Double.init) {
+        if let raw = propertyString("time-pos", handle: handle).flatMap(Double.init), raw != positionSeconds {
             positionSeconds = raw
         }
-        if let raw = propertyString("duration", handle: handle).flatMap(Double.init) {
+        if let raw = propertyString("duration", handle: handle).flatMap(Double.init), raw != durationSeconds {
             durationSeconds = raw
         }
     }
@@ -539,127 +688,103 @@ final class MpvPlayerController {
     }
 }
 
-private let mpvGetProcAddress: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? = { _, name in
-    guard let name else { return nil }
-    return dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)
-}
-
-struct MpvPlayerView: UIViewRepresentable {
-    let controller: MpvPlayerController
-    /// Off while another view shows the video (the portrait player under
-    /// fullscreen): the last frame stays up for when it's back.
-    var isRendering = true
-
-    func makeUIView(context: Context) -> MpvGLView {
-        let view = MpvGLView(controller: controller)
-        if let glContext = view.context as EAGLContext? {
-            EAGLContext.setCurrent(glContext)
+extension MpvPlayerController {
+    /// What the Stats panel shows, read now; nil before mpv starts
+    func stats() -> MpvStats? {
+        guard let handle else { return nil }
+        func string(_ name: String) -> String? {
+            propertyString(name, handle: handle).flatMap { $0.isEmpty ? nil : $0 }
         }
-        controller.configure()
-        controller.attachRenderContext()
-        view.isRendering = isRendering
-        return view
-    }
-
-    func updateUIView(_ view: MpvGLView, context: Context) {
-        view.isRendering = isRendering
-    }
-}
-
-/// A GLKView that renders the controller into its own drawable using an
-/// optional dedicated render context (used by the floating mini player).
-struct MiniMpvPlayerView: UIViewRepresentable {
-    let controller: MpvPlayerController
-    /// Off while the mini player is hidden: the last frame stays up for
-    /// when it shows again.
-    var isRendering = true
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller)
-    }
-
-    func makeUIView(context: Context) -> MpvGLView {
-        let view = MpvGLView(controller: controller)
-        if let glContext = view.context as EAGLContext? {
-            EAGLContext.setCurrent(glContext)
-        }
-        controller.configure()
-        view.renderContextOverride = controller.makeRenderContext()
-        view.isRendering = isRendering
-        return view
-    }
-
-    func updateUIView(_ view: MpvGLView, context: Context) {
-        view.isRendering = isRendering
-    }
-
-    static func dismantleUIView(_ view: MpvGLView, coordinator: Coordinator) {
-        if let renderContext = view.renderContextOverride {
-            view.renderContextOverride = nil
-            coordinator.controller.freeRenderContext(renderContext)
-        }
-    }
-
-    final class Coordinator {
-        let controller: MpvPlayerController
-        init(controller: MpvPlayerController) {
-            self.controller = controller
-        }
+        func number(_ name: String) -> Double? { string(name).flatMap(Double.init) }
+        let hardwareDecoder = string("hwdec-current")
+        return MpvStats(
+            width: number("video-params/w").map(Int.init),
+            height: number("video-params/h").map(Int.init),
+            fps: number("estimated-vf-fps") ?? number("container-fps"),
+            videoCodec: string("current-tracks/video/codec"),
+            audioCodec: string("current-tracks/audio/codec"),
+            hardwareDecoder: hardwareDecoder == "no" ? nil : hardwareDecoder,
+            videoBitrate: number("video-bitrate"),
+            audioBitrate: number("audio-bitrate"),
+            bufferSeconds: number("demuxer-cache-duration"),
+            downloadSpeed: number("cache-speed"),
+            droppedFrames: Int((number("frame-drop-count") ?? 0) + (number("decoder-frame-drop-count") ?? 0)),
+            frameCount: number("estimated-frame-number").map(Int.init)
+        )
     }
 }
 
-final class MpvGLView: GLKView, GLKViewDelegate {
-    private let controller: MpvPlayerController
-    private var displayLink: CADisplayLink?
-    /// When set, frames render through this dedicated mpv render context
-    /// instead of the controller's primary one.
-    var renderContextOverride: OpaquePointer?
-    /// Pauses drawing; whatever was last drawn stays on screen.
-    var isRendering = true {
-        didSet { displayLink?.isPaused = !isRendering }
+/// A moment's playback figures from mpv, for the Stats panel
+struct MpvStats {
+    var width: Int?
+    var height: Int?
+    var fps: Double?
+    var videoCodec: String?
+    var audioCodec: String?
+    /// "videotoolbox"; nil when decoding in software
+    var hardwareDecoder: String?
+    /// Bits per second
+    var videoBitrate: Double?
+    var audioBitrate: Double?
+    /// Seconds downloaded ahead of the playhead
+    var bufferSeconds: Double?
+    /// Bytes per second coming in
+    var downloadSpeed: Double?
+    var droppedFrames: Int
+    var frameCount: Int?
+}
+
+/// The view mpv draws into, whose layer is an `AVSampleBufferDisplayLayer`
+final class MpvVideoView: UIView {
+    override static var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+
+    var displayLayer: AVSampleBufferDisplayLayer {
+        unsafeDowncast(layer, to: AVSampleBufferDisplayLayer.self)
     }
 
-    init(controller: MpvPlayerController) {
-        self.controller = controller
-        super.init(frame: .zero, context: controller.glContext)
-        delegate = self
-        enableSetNeedsDisplay = false
-        drawableColorFormat = .RGBA8888
-        displayLink = CADisplayLink(target: self, selector: #selector(renderFrame))
-        displayLink?.add(to: .main, forMode: .common)
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        let scale = window?.windowScene?.screen.nativeScale ?? traitCollection.displayScale
-        if scale > 0 {
-            contentScaleFactor = scale
-        }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        displayLayer.videoGravity = .resizeAspect
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         nil
     }
+}
 
-    deinit {
-        displayLink?.invalidate()
+/// Puts the one video view in the newest surface asking for it, and back in the previous one when that stops
+struct MpvPlayerView: UIViewRepresentable {
+    let controller: MpvPlayerController
+    /// Off while another view shows the video (portrait player under fullscreen, mini player while hidden)
+    var showsVideo = true
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.isUserInteractionEnabled = false
+        controller.configure()
+        updateUIView(container, context: context)
+        return container
     }
 
-    @objc private func renderFrame() {
-        display()
+    func updateUIView(_ container: UIView, context: Context) {
+        if showsVideo {
+            controller.showVideo(in: container)
+        } else {
+            controller.hideVideo(in: container)
+        }
     }
 
-    func glkView(_ view: GLKView, drawIn rect: CGRect) {
-        guard let context = view.context as EAGLContext? else { return }
-        EAGLContext.setCurrent(context)
-        var framebuffer: Int32 = 0
-        glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-        controller.render(
-            width: Int(view.drawableWidth),
-            height: Int(view.drawableHeight),
-            framebuffer: framebuffer,
-            in: renderContextOverride
-        )
+    static func dismantleUIView(_ container: UIView, coordinator: MpvPlayerController) {
+        coordinator.hideVideo(in: container)
     }
+
+    func makeCoordinator() -> MpvPlayerController {
+        controller
+    }
+}
+
+private struct WeakView {
+    weak var view: UIView?
 }

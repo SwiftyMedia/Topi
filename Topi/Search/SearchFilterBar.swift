@@ -14,16 +14,12 @@ struct SearchFilterBar: View {
     let onChange: (YouTubeSearchOptions) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filtersMenu
-                chip("All", selected: options.type == nil) { set(\.type, nil) }
-                ForEach(YouTubeSearchModel.visibleResultTypes, id: \.self) { type in
-                    chip(type.title, selected: options.type == type) { set(\.type, type) }
-                }
+        TopiChipRow(verticalPadding: 8) {
+            filtersMenu
+            chip("All", selected: options.type == nil) { set(\.type, nil) }
+            ForEach(YouTubeSearchModel.visibleResultTypes, id: \.self) { type in
+                chip(type.title, selected: options.type == type) { set(\.type, type) }
             }
-            .padding(.horizontal, TopiTheme.pagePadding)
-            .padding(.vertical, 8)
         }
         .background(TopiTheme.background)
     }
@@ -77,11 +73,8 @@ struct SearchFilterBar: View {
             }
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(activeExtras > 0 ? Color.white : TopiTheme.accent)
-            .padding(.horizontal, 12)
-            .frame(height: TopiTheme.chipHeight)
-            .background(activeExtras > 0 ? TopiTheme.accent : TopiTheme.chip,
-                        in: RoundedRectangle(cornerRadius: TopiTheme.chipRadius))
         }
+        .buttonStyle(.topiChip(selected: activeExtras > 0))
         .accessibilityLabel("Filters")
         .accessibilityValue(activeExtras > 0 ? "\(activeExtras) on" : "Off")
     }
@@ -102,17 +95,9 @@ struct SearchFilterBar: View {
     // MARK: - Helpers
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(selected ? Color.white : .primary)
-                .padding(.horizontal, 12)
-                .frame(height: TopiTheme.chipHeight)
-                .background(selected ? TopiTheme.accent : TopiTheme.chip,
-                            in: RoundedRectangle(cornerRadius: TopiTheme.chipRadius))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        Button(title, action: action)
+            .buttonStyle(.topiChip(selected: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func set<Value>(_ keyPath: WritableKeyPath<YouTubeSearchOptions, Value>, _ value: Value) {

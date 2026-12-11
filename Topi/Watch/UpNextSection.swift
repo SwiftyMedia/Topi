@@ -63,18 +63,15 @@ private struct QueueRow: View {
         HStack(spacing: 12) {
             Button(action: onPlay) {
                 HStack(spacing: 12) {
-                    YouTubeVideoThumbnail(
-                        url: video.thumbnailURL.flatMap(URL.init(string:)),
-                        placeholder: "play.rectangle"
-                    )
+                    VideoThumbnailImage(video: video)
                     .frame(width: 120, height: 68)
                     .overlay(alignment: .bottom) {
-                        WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                        WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(video.title.isEmpty ? "Untitled video" : video.title)
+                        VideoTitleText(video: video)
                             .font(.subheadline)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)

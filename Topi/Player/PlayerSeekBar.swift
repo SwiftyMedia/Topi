@@ -8,17 +8,18 @@
 import SwiftUI
 import SwiftyTube
 
-/// YouTube-style scrubber for the full player: elapsed / total time (plus
-/// the current chapter) above a red progress track with chapter gaps, with
-/// room for buttons at the end of the time row.
-/// Dragging previews the position and seeks once on release.
+/// Time and chapter over a red chaptered track; drags preview and seek on release, taps only hint
 struct PlayerSeekBar<Accessory: View>: View {
     let player: MpvPlayerController
     let chapters: [YouTubeChapter]
     /// SponsorBlock segments to mark, in their category's color.
     var segments: [SponsorSegment] = []
+    /// Frames to preview while dragging
+    var storyboard: YouTubeStoryboard?
     /// Seeks the player; called once when a drag ends.
     let onSeek: (Double) -> Void
+    /// Called with true when a drag starts and false when it ends
+    var onScrubbingChanged: (Bool) -> Void = { _ in }
     /// Buttons at the trailing end of the time row.
     @ViewBuilder var accessory: Accessory
 
@@ -28,12 +29,20 @@ struct PlayerSeekBar<Accessory: View>: View {
     @State private var scrubFraction: Double?
     @State private var isDragging = false
     @State private var releaseGeneration = 0
+    /// Bumped by each tap on the track, which shows the slide hint
+    @State private var hintTaps = 0
+    @State private var showsSlideHint = false
+    /// Resets on its own when the system cancels a drag, which never ends
+    @GestureState private var isPressing = false
+    @State private var barWidth: CGFloat = 0
 
     private static var trackHeight: CGFloat { 3 }
     private static var activeTrackHeight: CGFloat { 5 }
     private static var thumbSize: CGFloat { 12 }
     private static var activeThumbSize: CGFloat { 18 }
     private static var chapterGap: CGFloat { 2 }
+    /// How far a finger moves before it scrubs; less is a tap
+    private static var scrubDistance: CGFloat { 8 }
 
     private var duration: Double {
         player.durationSeconds.isFinite ? max(player.durationSeconds, 0) : 0
@@ -57,6 +66,41 @@ struct PlayerSeekBar<Accessory: View>: View {
                 accessory
             }
             seekTrack
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+        .overlay(alignment: .topLeading) { scrubPreview }
+        .onChange(of: isDragging) { _, dragging in
+            if dragging { storyboard?.largest?.prefetchSheets() }
+            onScrubbingChanged(dragging)
+        }
+        .onChange(of: isPressing) { _, pressing in
+            // A cancelled drag never reaches onEnded, so let go of it here
+            guard !pressing, isDragging else { return }
+            isDragging = false
+            scrubFraction = nil
+        }
+        .onDisappear {
+            if isDragging { onScrubbingChanged(false) }
+        }
+    }
+
+    /// The frame under the finger, centred on it above the time row
+    @ViewBuilder
+    private var scrubPreview: some View {
+        if isDragging, let level = storyboard?.largest, let scrubFraction, barWidth > 0 {
+            let width = min(max(barWidth * 0.4, 120), 200)
+            let center = min(max(barWidth * scrubFraction, width / 2), barWidth - width / 2)
+            // Hangs from the bar's top edge: the overlay ignores custom alignment guides and would squash it
+            Color.clear
+                .frame(width: 0, height: 0)
+                .overlay(alignment: .bottom) {
+                    SeekPreview(level: level, seconds: scrubFraction * duration, duration: duration)
+                        .frame(width: width)
+                        .fixedSize()
+                }
+                .offset(x: center, y: -10)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -82,8 +126,15 @@ struct PlayerSeekBar<Accessory: View>: View {
                     .foregroundStyle(.white.opacity(0.7))
             }
             .monospacedDigit()
+            // Never wraps; the chapter gives way instead
+            .fixedSize()
 
-            if let chapter = chapter(at: displayedSeconds) {
+            if showsSlideHint {
+                Text("·")
+                    .foregroundStyle(.white.opacity(0.7))
+                Text("Slide to seek")
+                    .lineLimit(1)
+            } else if let chapter = chapter(at: displayedSeconds) {
                 Text("·")
                     .foregroundStyle(.white.opacity(0.7))
                 Text(chapter.title)
@@ -94,6 +145,12 @@ struct PlayerSeekBar<Accessory: View>: View {
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.6), radius: 2)
         .accessibilityHidden(true)
+        .task(id: hintTaps) {
+            guard hintTaps > 0 else { return }
+            showsSlideHint = true
+            try? await Task.sleep(for: .seconds(1.5))
+            showsSlideHint = false
+        }
     }
 
     private var track: some View {
@@ -137,7 +194,10 @@ struct PlayerSeekBar<Accessory: View>: View {
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(scrubGesture(width: width))
+            .gesture(
+                scrubGesture(width: width)
+                    .exclusively(before: TapGesture().onEnded { hintTaps += 1 })
+            )
             .animation(.easeOut(duration: 0.15), value: isDragging)
         }
         .frame(height: 24)
@@ -145,14 +205,16 @@ struct PlayerSeekBar<Accessory: View>: View {
     }
 
     private func scrubGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: Self.scrubDistance)
+            .updating($isPressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
                 guard duration > 0, width > 0 else { return }
                 if !isDragging {
                     isDragging = true
                     releaseGeneration += 1
                 }
-                scrubFraction = min(max(value.location.x / width, 0), 1)
+                let fraction = min(max(value.location.x / width, 0), 1)
+                scrubFraction = fraction
             }
             .onEnded { value in
                 guard duration > 0, width > 0 else { return }
@@ -195,6 +257,110 @@ struct PlayerSeekBar<Accessory: View>: View {
 extension PlayerSeekBar where Accessory == EmptyView {
     init(player: MpvPlayerController, chapters: [YouTubeChapter], onSeek: @escaping (Double) -> Void) {
         self.init(player: player, chapters: chapters, onSeek: onSeek) { EmptyView() }
+    }
+}
+
+/// A storyboard frame over its time while seeking: outlined on the video above the seek bar, or in a swipe's glass card
+struct SeekPreview: View {
+    enum Style {
+        /// Outlined on the video, sized by its container
+        case bar
+        /// In a swipe's glass card: no outline or shadows, a bigger time
+        case card(frameWidth: CGFloat)
+    }
+
+    /// Nil shows the time alone
+    let level: YouTubeStoryboard.Level?
+    let seconds: Double
+    let duration: Double
+    var style: Style = .bar
+
+    private var frameWidth: CGFloat? {
+        if case .card(let width) = style { return width }
+        return nil
+    }
+
+    var body: some View {
+        let inCard = frameWidth != nil
+        VStack(spacing: inCard ? 6 : 4) {
+            if let level {
+                StoryboardFrame(level: level, seconds: seconds, duration: duration, cornerRadius: inCard ? 10 : 8)
+                    .frame(width: frameWidth)
+                    // Its height comes from its width, not the space left
+                    .fixedSize(horizontal: false, vertical: inCard)
+                    .overlay {
+                        if !inCard {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(.white.opacity(0.9), lineWidth: 1.5)
+                        }
+                    }
+                    .shadow(color: .black.opacity(inCard ? 0 : 0.4), radius: 6)
+                    .padding(.bottom, inCard ? 2 : 0)
+            }
+
+            Text(DurationFormat.playbackTime(seconds))
+                .font(.system(size: inCard ? 30 : 13, weight: inCard ? .bold : .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(inCard ? 0 : 0.6), radius: 2)
+        }
+    }
+}
+
+/// The storyboard frame for previews while seeking; the last one stays up while the next sheet loads
+struct StoryboardFrame: View {
+    let level: YouTubeStoryboard.Level
+    let seconds: Double
+    let duration: Double
+    var cornerRadius: CGFloat = 8
+
+    @State private var sheet: LoadedSheet?
+    @State private var shownFrame: CGImage?
+
+    private struct LoadedSheet {
+        let url: URL
+        let image: CGImage
+    }
+
+    private var frame: YouTubeStoryboard.Frame? {
+        level.frame(at: seconds, duration: duration)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let shownFrame {
+                Image(decorative: shownFrame, scale: 1)
+                    .resizable()
+                    .interpolation(.medium)
+            }
+        }
+        .aspectRatio(CGFloat(level.frameWidth) / CGFloat(level.frameHeight), contentMode: .fit)
+        .clipShape(.rect(cornerRadius: cornerRadius))
+        .onChange(of: frame, initial: true) { showFrame() }
+        .task(id: frame?.sheetURL) {
+            guard let url = frame?.sheetURL, sheet?.url != url,
+                  let image = await TopiImages.image(for: url)?.cgImage,
+                  !Task.isCancelled else { return }
+            sheet = LoadedSheet(url: url, image: image)
+            showFrame()
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Crops the current frame from its sheet, once that sheet is in
+    private func showFrame() {
+        guard let frame, let sheet, sheet.url == frame.sheetURL else { return }
+        let rect = CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+        shownFrame = sheet.image.cropping(to: rect) ?? shownFrame
+    }
+}
+
+extension YouTubeStoryboard.Level {
+    /// Fetches a short video's sheets as seeking starts, a long video's as reached, so previews keep up
+    func prefetchSheets() {
+        guard sheetCount <= 30 else { return }
+        TopiImages.prefetch((0..<sheetCount).compactMap(sheetURL))
     }
 }
 

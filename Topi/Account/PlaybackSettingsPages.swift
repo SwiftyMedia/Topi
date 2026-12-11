@@ -9,6 +9,7 @@ import SwiftUI
 
 /// Quality, speed, skipping and what happens between videos.
 struct PlaybackSettingsPage: View {
+    @Environment(TopiPlayerManager.self) private var playerManager
     @State private var settings = TopiSettings.shared
 
     var body: some View {
@@ -53,6 +54,12 @@ struct PlaybackSettingsPage: View {
             }
 
             Section {
+                Toggle("Steady Volume", isOn: $settings.steadyVolume)
+            } footer: {
+                Text("Turns down videos that are louder than most, so the volume stays about the same from one video to the next.")
+            }
+
+            Section {
                 Toggle("Remember Audio Only", isOn: $settings.rememberAudioOnly)
             } footer: {
                 Text("Keeps audio only on for the next video, and the next time you open Topi, once you've turned it on in the player.")
@@ -60,6 +67,9 @@ struct PlaybackSettingsPage: View {
         }
         .navigationTitle("Playback")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: settings.steadyVolume) {
+            playerManager.applySteadyVolume()
+        }
         .onChange(of: settings.rememberAudioOnly) { _, isOn in
             if !isOn {
                 settings.lastAudioOnly = false
@@ -135,9 +145,35 @@ struct FeedSettingsPage: View {
     var body: some View {
         List {
             Section {
+                Picker("Open Topi On", selection: $settings.startTab) {
+                    ForEach(startTabs) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+            } footer: {
+                Text("The tab Topi shows when it starts.")
+            }
+
+            Section {
                 Toggle("Hide Shorts", isOn: $settings.hideShorts)
             } footer: {
-                Text("Removes the Shorts tab, and Shorts in Home, Subscriptions, Search and on channels.")
+                Text("Removes the Shorts tab, and Shorts in Home, Subscriptions, Search, related videos and on channels.")
+            }
+
+            Section {
+                Toggle("Hide Live Streams", isOn: $settings.hideLive)
+            } footer: {
+                Text("Leaves live streams and premieres out of Home and Subscriptions.")
+            }
+
+            Section {
+                NavigationLink {
+                    BlockedContentPage()
+                } label: {
+                    LabeledContent("Blocked Channels and Words", value: blockedSummary)
+                }
+            } footer: {
+                Text("Hidden everywhere: Home, Subscriptions, Search, related videos and Shorts. Kept on this device only.")
             }
 
             Section {
@@ -166,6 +202,16 @@ struct FeedSettingsPage: View {
         }
         .navigationTitle("Feed")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Shorts can't be the start tab while they're hidden
+    private var startTabs: [AppTab] {
+        AppTab.allCases.filter { !(settings.hideShorts && $0 == .shorts) }
+    }
+
+    private var blockedSummary: String {
+        let count = ContentFilter.shared.channels.count + ContentFilter.shared.keywords.count
+        return count == 0 ? "None" : "\(count)"
     }
 }
 

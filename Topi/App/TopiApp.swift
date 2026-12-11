@@ -32,6 +32,24 @@ struct TopiApp: App {
 final class TopiAppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Both must be set before launch finishes
+        NotificationAlerts.shared.start()
+        NotificationRefresh.register()
+        // Scene apps don't get applicationDidEnterBackground, but this still posts
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { NotificationRefresh.schedule() }
+        }
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
         TopiOrientation.supported

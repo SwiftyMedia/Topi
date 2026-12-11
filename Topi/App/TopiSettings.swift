@@ -29,6 +29,7 @@ enum TopiVideoQuality: String, CaseIterable, Identifiable {
 }
 
 enum TopiPlaybackSpeed: Double, CaseIterable, Identifiable {
+    case quarter = 0.25
     case half = 0.5
     case threeQuarters = 0.75
     case normal = 1
@@ -36,6 +37,8 @@ enum TopiPlaybackSpeed: Double, CaseIterable, Identifiable {
     case oneAndHalf = 1.5
     case oneAndThreeQuarters = 1.75
     case double = 2
+    case twoAndHalf = 2.5
+    case triple = 3
 
     var id: Double { rawValue }
 
@@ -99,14 +102,22 @@ final class TopiSettings {
         static let captionLanguage = "topi.settings.captionLanguage"
         static let rememberAudioOnly = "topi.settings.rememberAudioOnly"
         static let lastAudioOnly = "topi.settings.lastAudioOnly"
+        static let steadyVolume = "topi.settings.steadyVolume"
         static let hideShorts = "topi.settings.hideShorts"
+        static let hideLive = "topi.settings.hideLive"
+        static let startTab = "topi.settings.startTab"
         static let watchedVideos = "topi.settings.watchedVideos"
         static let region = "topi.settings.region"
         static let sponsorBlockOn = "topi.settings.sponsorBlockOn"
         static let sponsorBlockActions = "topi.settings.sponsorBlockActions"
         static let returnDislikesOn = "topi.settings.returnDislikesOn"
+        static let deArrowOn = "topi.settings.deArrowOn"
+        static let deArrowThumbnails = "topi.settings.deArrowThumbnails"
+        static let deArrowTitleCase = "topi.settings.deArrowTitleCase"
+        static let deArrowRandomFrames = "topi.settings.deArrowRandomFrames"
         static let theme = "topi.settings.theme"
         static let hapticsOn = "topi.settings.hapticsOn"
+        static let notificationAlerts = "topi.settings.notificationAlerts"
     }
 
     /// Double-tap and lock screen skips, in seconds.
@@ -166,6 +177,16 @@ final class TopiSettings {
         didSet { defaults.set(lastAudioOnly, forKey: Keys.lastAudioOnly) }
     }
 
+    /// Videos louder than YouTube's target are turned down to it, as on YouTube
+    var steadyVolume: Bool {
+        didSet { defaults.set(steadyVolume, forKey: Keys.steadyVolume) }
+    }
+
+    /// The gain to play a stream of this loudness at, in dB: zero with Steady volume off
+    func volumeGain(forLoudnessDb loudnessDb: Double?) -> Double {
+        steadyVolume ? VolumeNormalization.gainDb(forLoudnessDb: loudnessDb) : 0
+    }
+
     // MARK: Captions
 
     /// Captions turn on by themselves when a video has them.
@@ -186,11 +207,31 @@ final class TopiSettings {
     // MARK: Feed
 
     var hideShorts: Bool {
-        didSet { defaults.set(hideShorts, forKey: Keys.hideShorts) }
+        didSet {
+            defaults.set(hideShorts, forKey: Keys.hideShorts)
+            // Shorts can't be the start tab while they're hidden
+            if hideShorts, startTab == .shorts { startTab = .home }
+        }
+    }
+
+    /// Live streams and premieres left out of Home and Subscriptions
+    var hideLive: Bool {
+        didSet { defaults.set(hideLive, forKey: Keys.hideLive) }
+    }
+
+    var startTab: AppTab {
+        didSet { defaults.set(startTab.rawValue, forKey: Keys.startTab) }
     }
 
     var watchedVideos: TopiWatchedVideos {
         didSet { defaults.set(watchedVideos.rawValue, forKey: Keys.watchedVideos) }
+    }
+
+    // MARK: Notifications
+
+    /// New ones in YouTube's inbox also go out as system notifications
+    var notificationAlerts: Bool {
+        didSet { defaults.set(notificationAlerts, forKey: Keys.notificationAlerts) }
     }
 
     /// Country code YouTube picks content for; nil follows the device.
@@ -248,6 +289,26 @@ final class TopiSettings {
         didSet { defaults.set(returnDislikesOn, forKey: Keys.returnDislikesOn) }
     }
 
+    /// Crowdsourced titles from DeArrow in place of clickbait ones
+    var deArrowOn: Bool {
+        didSet { defaults.set(deArrowOn, forKey: Keys.deArrowOn) }
+    }
+
+    /// DeArrow's thumbnails too, a frame picked by its users
+    var deArrowThumbnails: Bool {
+        didSet { defaults.set(deArrowThumbnails, forKey: Keys.deArrowThumbnails) }
+    }
+
+    /// Every title in Title Case, as DeArrow's extension does
+    var deArrowTitleCase: Bool {
+        didSet { defaults.set(deArrowTitleCase, forKey: Keys.deArrowTitleCase) }
+    }
+
+    /// A random frame when DeArrow's users haven't picked one, as its extension does
+    var deArrowRandomFrames: Bool {
+        didSet { defaults.set(deArrowRandomFrames, forKey: Keys.deArrowRandomFrames) }
+    }
+
     // MARK: Appearance
 
     var theme: AppearanceTheme {
@@ -279,11 +340,14 @@ final class TopiSettings {
         resumePlayback = bool(Keys.resumePlayback, default: true)
         rememberAudioOnly = bool(Keys.rememberAudioOnly, default: false)
         lastAudioOnly = bool(Keys.lastAudioOnly, default: false)
+        steadyVolume = bool(Keys.steadyVolume, default: true)
 
         captionsOn = bool(Keys.captionsOn, default: false)
         captionLanguage = defaults.string(forKey: Keys.captionLanguage)
 
         hideShorts = bool(Keys.hideShorts, default: false)
+        hideLive = bool(Keys.hideLive, default: false)
+        startTab = defaults.string(forKey: Keys.startTab).flatMap(AppTab.init(rawValue:)) ?? .home
         watchedVideos = defaults.string(forKey: Keys.watchedVideos).flatMap(TopiWatchedVideos.init(rawValue:)) ?? .show
         region = defaults.string(forKey: Keys.region)
 
@@ -302,9 +366,18 @@ final class TopiSettings {
             }
         }
         returnDislikesOn = bool(Keys.returnDislikesOn, default: false)
+        deArrowOn = bool(Keys.deArrowOn, default: false)
+        deArrowThumbnails = bool(Keys.deArrowThumbnails, default: true)
+        // Like the extension, Title Case only when the device reads English
+        deArrowTitleCase = bool(
+            Keys.deArrowTitleCase,
+            default: Locale.preferredLanguages.first?.hasPrefix("en") ?? true
+        )
+        deArrowRandomFrames = bool(Keys.deArrowRandomFrames, default: true)
 
         theme = defaults.string(forKey: Keys.theme).flatMap(AppearanceTheme.init(rawValue:)) ?? .system
         hapticsOn = bool(Keys.hapticsOn, default: true)
+        notificationAlerts = bool(Keys.notificationAlerts, default: true)
     }
 }
 

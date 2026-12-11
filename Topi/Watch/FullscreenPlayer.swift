@@ -101,14 +101,16 @@ private final class LandscapePlayerController: UIHostingController<AnyView> {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        // Dark like the video, for its menus, panels and sheets too
+        overrideUserInterfaceStyle = .dark
     }
 }
 
-/// The fullscreen player: the video edge to edge, its controls clear of the
-/// Dynamic Island and the home indicator, and live chat or suggestions in
-/// a panel beside it.
+/// Edge-to-edge fullscreen video, controls clear of the Dynamic Island and home indicator, panels beside it
 struct FullscreenPlayerScreen: View {
     let liveChat: LiveChatModel
+    /// The watch page's comments, so likes and replies show in both
+    let comments: CommentsViewModel
     let onCollapse: () -> Void
     let onSetFullscreen: (Bool) -> Void
 
@@ -157,11 +159,22 @@ struct FullscreenPlayerScreen: View {
                 Group {
                     switch fullscreenPanel {
                     case .chat where playerManager.liveChat != nil:
-                        LiveChatSidePanel(model: liveChat) {
-                            closePanel()
-                        } onSignIn: {
+                        LiveChatPanel(model: liveChat, placement: .beside, onClose: closePanel) {
                             FullscreenPlayerPresenter.whenDismissed { session.requestSignIn() }
                             onSetFullscreen(false)
+                        }
+                        .environment(\.colorScheme, .dark)
+                    case .comments:
+                        if let video = playerManager.currentVideo {
+                            CommentsSheetView(
+                                videoId: video.videoId,
+                                commentsContinuation: playerManager.commentsContinuation,
+                                model: comments,
+                                placement: .beside,
+                                onClose: closePanel
+                            )
+                            .environment(\.colorScheme, .dark)
+                            .id(video.videoId)
                         }
                     case .suggestions:
                         FullscreenSuggestionsPanel(onClose: closePanel)
@@ -176,6 +189,13 @@ struct FullscreenPlayerScreen: View {
         .background(Color.black.ignoresSafeArea())
         .tint(.primary)
         .toastHost(bottomPadding: 24)
+        // Like the portrait page's panel; a chat column would stay up empty for a video with no chat
+        .onChange(of: playerManager.currentVideo?.videoId) {
+            closePanel()
+        }
+        .onChange(of: playerManager.liveChat == nil) { _, chatGone in
+            if chatGone, fullscreenPanel == .chat { closePanel() }
+        }
     }
 
     private func closePanel() {

@@ -125,10 +125,11 @@ struct YouTubeSearchView: View {
         } else if model.options.type == .shorts, !TopiSettings.shared.hideShorts {
             shortsGrid
         } else {
-            ForEach(visibleEntries) { entry in
+            let entries = model.visibleEntries
+            ForEach(entries) { entry in
                 row(for: entry.item)
                     .onAppear {
-                        if entry.id == visibleEntries.last?.id {
+                        if entry.id == entries.last?.id {
                             Task { await model.loadMore(using: session) }
                         }
                     }
@@ -140,29 +141,10 @@ struct YouTubeSearchView: View {
         }
     }
 
-    /// Results without Shorts when they're hidden in Settings. The last
-    /// result still loads more, so the list keeps going.
-    private var visibleEntries: [YouTubeSearchModel.Entry] {
-        guard TopiSettings.shared.hideShorts else { return model.entries }
-        return model.entries.filter { entry in
-            switch entry.item {
-            case .video(let video): return !video.isShort
-            case .shelf(let shelf): return !shelf.videos.allSatisfy(\.isShort)
-            case .channel, .playlist: return true
-            }
-        }
-    }
-
     /// The Shorts filter as a two-column grid; a tile opens the pager over
     /// every Short found so far.
     private var shortsGrid: some View {
-        let shorts = model.entries.flatMap { entry -> [YouTubeVideo] in
-            switch entry.item {
-            case .video(let video): [video]
-            case .shelf(let shelf): shelf.videos
-            case .channel, .playlist: []
-            }
-        }
+        let shorts = model.visibleShorts
         return VStack(spacing: 12) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
                 ForEach(Array(shorts.enumerated()), id: \.offset) { index, video in

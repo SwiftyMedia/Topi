@@ -20,17 +20,18 @@ final class ChannelModel {
     struct TabContent {
         var videos: [YouTubeVideo] = []
         var playlists: [YouTubePlaylist] = []
+        var posts: [YouTubePost] = []
         var continuation: String?
         var isLoading = false
         var isLoadingMore = false
         var errorMessage: String?
         var didLoad = false
 
-        var isEmpty: Bool { videos.isEmpty && playlists.isEmpty }
+        var isEmpty: Bool { videos.isEmpty && playlists.isEmpty && posts.isEmpty }
     }
 
-    /// Tabs the page can show. Home (shelves), Posts and Store aren't here yet.
-    static let supportedKinds: Set<Kind> = [.videos, .shorts, .live, .releases, .podcasts, .playlists]
+    /// Tabs the page can show; Home (shelves) and Store aren't here yet
+    static let supportedKinds: Set<Kind> = [.videos, .shorts, .live, .releases, .podcasts, .playlists, .posts]
 
     let channelId: String
     private(set) var channel: YouTubeChannel?
@@ -40,6 +41,11 @@ final class ChannelModel {
     private(set) var contents: [Kind: TabContent] = [:]
     /// The landing page's videos, for a channel with none of the tabs above.
     private(set) var homeVideos: [YouTubeVideo] = []
+    /// The Search tab's params; nil when the channel can't be searched
+    private(set) var searchParams: String?
+    /// Results for `searchQuery`, nil before the first search
+    private(set) var searchContent: TabContent?
+    private(set) var searchQuery = ""
     private(set) var isLoading = false
     private(set) var errorMessage: String?
 
@@ -72,6 +78,7 @@ final class ChannelModel {
             let page = YouTubeChannelParser.channelPage(in: json)
             channel = page.channel ?? channel
             bannerURL = page.bannerURL
+            searchParams = YouTubeFeeds.channelSearchParams(in: json)
             let hidesShorts = TopiSettings.shared.hideShorts
             tabs = page.tabs.filter { tab in
                 Self.supportedKinds.contains(tab.kind) && tab.params != nil && !(hidesShorts && tab.kind == .shorts)
@@ -102,6 +109,12 @@ final class ChannelModel {
         await loadTab(kind, using: session)
     }
 
+    /// Keeps your post votes when the Posts tab is rebuilt
+    func replacePost(_ post: YouTubePost) {
+        guard let index = contents[.posts]?.posts.firstIndex(where: { $0.postId == post.postId }) else { return }
+        contents[.posts]?.posts[index] = post
+    }
+
     func loadMore(using session: YouTubeAccountSession) async {
         guard let kind = selectedKind,
               let content = contents[kind],
@@ -118,12 +131,70 @@ final class ChannelModel {
             let knownPlaylists = Set(content.playlists.map(\.playlistId))
             contents[kind]?.videos.append(contentsOf: videos.filter { !knownVideos.contains($0.videoId) })
             contents[kind]?.playlists.append(contentsOf: playlists.filter { !knownPlaylists.contains($0.playlistId) })
+            if kind == .posts {
+                let knownPosts = Set(content.posts.map(\.postId))
+                contents[kind]?.posts.append(contentsOf: YouTubePostsParser.posts(in: json).filter { !knownPosts.contains($0.postId) })
+            }
             let next = YouTubeFeedParser.continuation(in: json)
             contents[kind]?.continuation = next != token ? next : nil
         } catch {
             if Self.isCancellation(error) { return }
             TopiLog.player.debug("Channel load-more failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    // MARK: - Search
+
+    func search(_ query: String, using session: YouTubeAccountSession) async {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let params = searchParams, !query.isEmpty else { return }
+        searchQuery = query
+        searchContent = TabContent(isLoading: true)
+        do {
+            let json = try await session.client.browse(browseId: channelId, params: params, query: query, client: .web)
+            // A newer search replaced this one
+            guard !Task.isCancelled, searchQuery == query else { return }
+            var content = TabContent()
+            content.videos = searchVideos(in: json)
+            content.continuation = YouTubeFeedParser.continuation(in: json)
+            content.didLoad = true
+            searchContent = content
+        } catch {
+            guard !Self.isCancellation(error), searchQuery == query else { return }
+            searchContent = TabContent(errorMessage: "The search couldn’t be done.")
+            TopiLog.player.error("Channel search failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func loadMoreSearchResults(using session: YouTubeAccountSession) async {
+        guard let content = searchContent,
+              let token = content.continuation,
+              !content.isLoading,
+              !content.isLoadingMore else { return }
+        let query = searchQuery
+        searchContent?.isLoadingMore = true
+        defer { if searchQuery == query { searchContent?.isLoadingMore = false } }
+        do {
+            let json = try await session.client.browse(continuation: token, client: .web)
+            guard !Task.isCancelled, searchQuery == query else { return }
+            let known = Set(content.videos.map(\.videoId))
+            searchContent?.videos.append(contentsOf: searchVideos(in: json).filter { !known.contains($0.videoId) })
+            let next = YouTubeFeedParser.continuation(in: json)
+            searchContent?.continuation = next != token ? next : nil
+        } catch {
+            if Self.isCancellation(error) { return }
+            TopiLog.player.debug("Channel search load-more failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func clearSearch() {
+        searchQuery = ""
+        searchContent = nil
+    }
+
+    private func searchVideos(in json: [String: Any]) -> [YouTubeVideo] {
+        let videos = YouTubeFeedParser.videos(in: json).map(withChannel)
+        return TopiSettings.shared.hideShorts ? videos.filter { !$0.isShort } : videos
     }
 
     private func loadTab(_ kind: Kind, using session: YouTubeAccountSession) async {
@@ -136,6 +207,9 @@ final class ChannelModel {
             if Task.isCancelled { return }
             var content = TabContent()
             (content.videos, content.playlists) = items(in: json, for: kind)
+            if kind == .posts {
+                content.posts = YouTubePostsParser.posts(in: json)
+            }
             content.continuation = YouTubeFeedParser.continuation(in: json)
             content.didLoad = true
             contents[kind] = content
@@ -152,7 +226,10 @@ final class ChannelModel {
             return (YouTubeFeedParser.videos(in: json).filter(\.isShort).map(withChannel), [])
         case .releases, .podcasts, .playlists:
             return ([], YouTubeFeedParser.playlists(in: json))
-        case .videos, .live, .home, .posts, .other:
+        case .posts:
+            // A post's video belongs to the post, not to a list
+            return ([], [])
+        case .videos, .live, .home, .other:
             return (YouTubeFeedParser.videos(in: json).filter { !$0.isShort }.map(withChannel), [])
         }
     }

@@ -21,8 +21,12 @@ final class TopiPlayerManager {
         didSet { updateTrackCommands() }
     }
     private(set) var relatedVideos: [YouTubeVideo] = [] {
-        didSet { updateTrackCommands() }
+        didSet {
+            visibleRelatedCache = nil
+            updateTrackCommands()
+        }
     }
+    @ObservationIgnored private var visibleRelatedCache: FilteredVideos?
     private(set) var commentsContinuation: String?
     private(set) var likeCountText: String?
     private(set) var isLoadingStream = false
@@ -31,6 +35,10 @@ final class TopiPlayerManager {
     private(set) var captionTracks: [YouTubeCaptionTrack] = []
     private(set) var selectedCaptionTrack: YouTubeCaptionTrack?
     private(set) var chapters: [YouTubeChapter] = []
+    /// Frames the seek bar previews while scrubbing
+    private(set) var storyboard: YouTubeStoryboard?
+    /// While a finger drags the seek bar: controls stay up and the middle buttons make way for the preview
+    var isScrubbing = false
     /// Description, upload date and subscriber count from the watch page.
     private(set) var videoDetails: YouTubeVideoDetails?
     /// Live chat while the current video is broadcasting, chat replay once
@@ -67,6 +75,8 @@ final class TopiPlayerManager {
     private(set) var sleepTimer: SleepTimer?
     /// Plays the audio stream alone, the thumbnail in place of the video.
     private(set) var isAudioOnly = TopiSettings.shared.rememberAudioOnly && TopiSettings.shared.lastAudioOnly
+    /// Repeats the current video; off again when another starts
+    private(set) var isLooping = false
     /// SponsorBlock segments in the current video, when it's turned on.
     private(set) var sponsorSegments: [SponsorSegment] = []
 
@@ -97,8 +107,7 @@ final class TopiPlayerManager {
     private(set) var visibleShortsScreens: [AppTab: Int] = [:]
 
     let player = MpvPlayerController()
-    /// Has the video during picture in picture and AirPlay, which mpv
-    /// can't do.
+    /// Has the video on an AirPlay screen, which mpv can't do
     let handoff = AVHandoffPlayer()
 
     private weak var session: YouTubeAccountSession?
@@ -114,13 +123,13 @@ final class TopiPlayerManager {
     private var sponsorTask: Task<Void, Never>?
     /// Segments already skipped in this video: seeking back into one plays it.
     private var skippedSegmentIDs: Set<String> = []
-    /// The current video's HLS stream, looked up early so picture in picture
-    /// can start in the moment it takes to leave the app.
-    private var prefetchedHLS: (videoId: String, url: URL)?
-    /// AVPlayer took the video because the app was being left; it hands back
-    /// if the app comes back without picture in picture starting.
-    private var isAutomaticPictureInPicture = false
+    /// The furthest the video got since it last started, to spot Loop going round again
+    @ObservationIgnored private var furthestPlayedPosition: Double = 0
     private var resumePosition: Double?
+    /// The playing stream's loudness, for Steady volume
+    private(set) var streamLoudnessDb: Double?
+    /// The Stats panel is over the video
+    var isShowingStats = false
     /// Where the last skip went. mpv reports the new position a moment
     /// later, so quick repeated skips build on this instead.
     private var lastSkip: (target: Double, at: Date)?
@@ -132,6 +141,10 @@ final class TopiPlayerManager {
     func attach(session: YouTubeAccountSession) {
         self.session = session
         setUpHandoff()
+        setUpPictureInPicture()
+        player.onStateChange = { [weak self] _ in
+            self?.keepScreenAwakeWhilePlaying()
+        }
     }
 
     // MARK: - Playback
@@ -162,6 +175,10 @@ final class TopiPlayerManager {
     ) {
         endWatchTimeReporting()
         saveCurrentProgress()
+        // Loop stays on through a reload or retry of the same video
+        if currentVideo?.videoId != video.videoId {
+            setLooping(false)
+        }
         if remembersCurrent, let current = currentVideo, current.videoId != video.videoId {
             history.append(current)
             if history.count > Self.historyLimit {
@@ -199,7 +216,7 @@ final class TopiPlayerManager {
     }
 
     func togglePlayPause() {
-        if case .playing = player.state {
+        if player.state.isPlaying {
             player.pause()
             saveCurrentProgress()
         } else {
@@ -227,14 +244,15 @@ final class TopiPlayerManager {
         progressTask?.cancel()
         sponsorTask?.cancel()
         sponsorSegments = []
-        prefetchedHLS = nil
         player.clearSubtitles()
         player.onPlaybackEnded = nil
         player.stop()
+        setLooping(false)
         endHandoff()
         currentVideo = nil
         streamTarget = nil
         streamError = nil
+        streamLoudnessDb = nil
         likeCountText = nil
         isLoadingStream = false
         relatedVideos = []
@@ -242,6 +260,7 @@ final class TopiPlayerManager {
         captionTracks = []
         selectedCaptionTrack = nil
         chapters = []
+        storyboard = nil
         videoDetails = nil
         liveChat = nil
         chatUnavailableMessage = nil
@@ -274,11 +293,13 @@ final class TopiPlayerManager {
         player.setSpeed(playbackSpeed)
         streamTarget = nil
         streamError = nil
+        streamLoudnessDb = nil
         likeCountText = nil
         relatedVideos = []
         captionTracks = []
         selectedCaptionTrack = nil
         chapters = []
+        storyboard = nil
         videoDetails = nil
         liveChat = nil
         chatUnavailableMessage = nil
@@ -288,9 +309,7 @@ final class TopiPlayerManager {
         sponsorTask?.cancel()
         sponsorSegments = []
         skippedSegmentIDs = []
-        if prefetchedHLS?.videoId != video.videoId {
-            prefetchedHLS = nil
-        }
+        furthestPlayedPosition = 0
 
         session?.recordWatch(video)
 
@@ -301,7 +320,7 @@ final class TopiPlayerManager {
             await self?.loadWatchMetadata(for: video)
         }
         captionsTask = Task { [weak self] in
-            await self?.loadCaptionTracks(for: video.videoId)
+            await self?.loadCaptionTracks(for: video.videoId, isLive: video.isLive)
         }
         progressTask = Task { [weak self] in
             await self?.trackProgress()
@@ -319,6 +338,12 @@ final class TopiPlayerManager {
     /// When the current video ends, the next one plays: see `advance`.
     private func autoplayNextIfNeeded() {
         guard currentVideo != nil, streamTarget != nil else { return }
+        // mpv loops by itself; the handoff player starts over here
+        if isLooping {
+            seek(to: 0)
+            player.resume()
+            return
+        }
         if sleepTimer == .endOfVideo {
             setSleepTimer(nil)
             return
@@ -354,6 +379,9 @@ final class TopiPlayerManager {
                     markCurrentVideoLive(video.videoId)
                 }
                 streamTarget = resolved.target
+                streamLoudnessDb = resolved.loudnessDb
+                applySteadyVolume()
+                player.isLive = resolved.isLive
                 player.play(
                     target: resolved.target,
                     startAt: resolved.isLive ? nil : resumePosition,
@@ -365,7 +393,7 @@ final class TopiPlayerManager {
                     selectCaptionTrack(track)
                 }
                 followHandoff(to: video, startAt: resolved.isLive ? nil : resumePosition)
-                prefetchHLSForPictureInPicture(video)
+                refreshPictureInPicture()
                 return
             } catch let upcoming as UpcomingLiveStreamError {
                 if Task.isCancelled { return }
@@ -471,12 +499,14 @@ final class TopiPlayerManager {
         loadNowPlayingArtwork(for: video)
     }
 
-    private func loadCaptionTracks(for videoId: String) async {
+    /// Captions, watch-time reporting and seek preview frames, from the web player response
+    private func loadCaptionTracks(for videoId: String, isLive: Bool) async {
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         do {
             let playerJSON = try await client.player(videoId: videoId, client: .web)
             if Task.isCancelled { return }
             captionTracks = YouTubeWatchParser.captionTracks(in: playerJSON)
+            storyboard = YouTubeWatchParser.storyboard(in: playerJSON)
             if TopiSettings.shared.captionsOn, selectedCaptionTrack == nil,
                let track = Self.preferredCaptionTrack(in: captionTracks) {
                 selectCaptionTrack(track)
@@ -487,6 +517,11 @@ final class TopiPlayerManager {
                 TopiLog.player.debug("Caption tracks failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
+        // A guest's web response has no frames, so ask for them on their own
+        guard storyboard == nil, !isLive, !Task.isCancelled,
+              let board = try? await client.storyboard(videoId: videoId),
+              !Task.isCancelled else { return }
+        storyboard = board
     }
 
     // MARK: - Progress
@@ -519,9 +554,16 @@ final class TopiPlayerManager {
 
 extension TopiPlayerManager {
 
-    private var isPlayingNow: Bool {
-        if case .playing = player.state { return true }
-        return false
+    private var isPlayingNow: Bool { player.state.isPlaying }
+
+    /// The screen stays on while a video plays or starts, at any player size, and may sleep while paused
+    private func keepScreenAwakeWhilePlaying() {
+        switch player.state {
+        case .loading, .buffering, .playing:
+            UIApplication.shared.isIdleTimerDisabled = true
+        case .idle, .paused, .failed:
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
     }
 
     private func setupRemoteCommands() {
@@ -733,6 +775,13 @@ extension TopiPlayerManager {
     }
 }
 
+/// `visibleRelatedVideos` and the blocked channels and words it was filtered with
+private struct FilteredVideos {
+    let channels: [ContentFilter.BlockedChannel]
+    let keywords: [String]
+    let videos: [YouTubeVideo]
+}
+
 // MARK: - Next, previous and playlists
 
 /// A playlist being played through, in play order (shuffled or not).
@@ -848,17 +897,30 @@ extension TopiPlayerManager {
         begin(next, expand: isExpanded)
     }
 
-    /// The first related video that isn't this one, wasn't marked "Not
-    /// interested" and wasn't just watched (related lists usually lead
-    /// straight back to the previous video).
+    /// The first related video that isn't this one, "Not interested", blocked or just watched (lists loop back)
     private var nextRelatedVideo: YouTubeVideo? {
         guard let current = currentVideo else { return nil }
         let recent = Set(history.suffix(10).map(\.videoId))
-        return relatedVideos.first {
+        return visibleRelatedVideos.first {
             $0.videoId != current.videoId
                 && !recent.contains($0.videoId)
                 && session?.isNotInterested($0.videoId) != true
         }
+    }
+
+    /// Related videos without blocked channels and words, filtered again only when either changes
+    var visibleRelatedVideos: [YouTubeVideo] {
+        // Read every time, so views reading this follow the list and the filter
+        let videos = relatedVideos
+        let filter = ContentFilter.shared
+        let channels = filter.channels
+        let keywords = filter.keywords
+        if let cache = visibleRelatedCache, cache.channels == channels, cache.keywords == keywords {
+            return cache.videos
+        }
+        let visible = filter.visible(videos)
+        visibleRelatedCache = FilteredVideos(channels: channels, keywords: keywords, videos: visible)
+        return visible
     }
 
     private var isOnPlaylistItem: Bool {
@@ -1025,6 +1087,10 @@ extension TopiPlayerManager {
         sleepTimerTask?.cancel()
         sleepTimerTask = nil
         sleepTimer = timer
+        // A looping video never ends
+        if timer == .endOfVideo, isLooping {
+            setLooping(false)
+        }
         guard case .minutes(_, let date) = timer else { return }
         sleepTimerTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(date.timeIntervalSinceNow, 0)))
@@ -1034,6 +1100,30 @@ extension TopiPlayerManager {
             self.sleepTimerTask = nil
             self.updateNowPlaying()
         }
+    }
+
+    /// Repeats the video until turned off or another starts; exclusive with the "End of video" sleep timer
+    func setLooping(_ isOn: Bool) {
+        isLooping = isOn
+        player.setLooping(isOn)
+        if isOn, sleepTimer == .endOfVideo {
+            setSleepTimer(nil)
+        }
+    }
+
+    /// Turns Steady volume on or off, for this video and the ones after
+    func setSteadyVolume(_ isOn: Bool) {
+        TopiSettings.shared.steadyVolume = isOn
+        applySteadyVolume()
+    }
+
+    /// Sets the player's gain for the stream's loudness and the setting
+    func applySteadyVolume() {
+        let gain = TopiSettings.shared.volumeGain(forLoudnessDb: streamLoudnessDb)
+        TopiLog.player.debug(
+            "Volume gain \(gain, privacy: .public) dB for loudness \(self.streamLoudnessDb ?? .nan, privacy: .public) dB"
+        )
+        player.setVolumeGain(gain)
     }
 
     /// Switches between the video and its audio alone, keeping the position.
@@ -1088,10 +1178,15 @@ extension TopiPlayerManager {
         updateNowPlaying()
     }
 
-    /// Long-press: plays at 2× until released, then back to the chosen speed.
+    /// The long-press speed: 2×, or 3× when already at 2× or more
+    var speedBoost: Double {
+        playbackSpeed >= 2 ? 3 : 2
+    }
+
+    /// Long-press: plays at the boost speed until released, then back to the chosen speed
     func setSpeedBoost(_ active: Bool) {
         guard currentVideo?.isLive != true else { return }
-        player.setSpeed(active ? 2 : playbackSpeed)
+        player.setSpeed(active ? speedBoost : playbackSpeed)
     }
 
     /// Re-resolves the stream after a quality change, keeping the current
@@ -1180,27 +1275,42 @@ extension TopiPlayerManager {
 // MARK: - Picture in picture and AirPlay
 
 extension TopiPlayerManager {
-    /// The video can go into picture in picture: it's playing, not as audio
-    /// alone, and not on an AirPlay screen.
-    var canStartPictureInPicture: Bool {
-        handoff.canStartPictureInPicture && streamTarget != nil && !isAudioOnly
+    /// The video can go into picture in picture: showing, not audio alone, and not on an AirPlay screen
+    private var isPictureInPictureEligible: Bool {
+        streamTarget != nil && !isAudioOnly && !handoff.isActive && !handoff.isPreparing
     }
 
-    /// Starts picture in picture, handing the video to AVPlayer first, or
-    /// stops it.
-    func togglePictureInPicture() {
-        if handoff.isPictureInPictureActive {
-            handoff.stopPictureInPicture()
-            return
-        }
-        guard canStartPictureInPicture, !handoff.isPreparing else { return }
-        handoffTask?.cancel()
-        handoffTask = Task { [weak self] in
-            guard let self, await self.handOff(for: .pictureInPicture), !Task.isCancelled else { return }
-            if await !self.handoff.startPictureInPicture() {
-                TopiLog.player.error("Picture in picture didn't start")
-                self.takeBackFromHandoff()
+    /// Leaving the app mid-video opens picture in picture by itself, like YouTube, when the video can go there
+    fileprivate func refreshPictureInPicture() {
+        player.allowsAutomaticPictureInPicture = isPictureInPictureEligible
+    }
+
+    fileprivate func setUpPictureInPicture() {
+        player.allowsPictureInPicture = true
+        let pictureInPicture = player.pictureInPicture
+        pictureInPicture.onSetPlaying = { [weak self] playing in
+            guard let self else { return }
+            if playing {
+                self.player.resume()
+            } else {
+                self.player.pause()
+                self.saveCurrentProgress()
             }
+            self.updateNowPlaying()
+        }
+        pictureInPicture.onSkip = { [weak self] seconds in
+            self?.skip(by: seconds)
+        }
+        pictureInPicture.onRestoreUserInterface = { [weak self] in
+            self?.isExpanded = true
+        }
+        pictureInPicture.onEnded = { [weak self] restored in
+            // Closing the window in the background stops playback, as elsewhere; returning carries on
+            guard let self, !restored, UIApplication.shared.applicationState != .active,
+                  self.isPlayingNow else { return }
+            self.player.pause()
+            self.saveCurrentProgress()
+            self.updateNowPlaying()
         }
     }
 
@@ -1211,22 +1321,6 @@ extension TopiPlayerManager {
         }
         handoff.onFailure = { [weak self] in
             self?.takeBackFromHandoff(playing: true)
-        }
-        handoff.onRestoreUserInterface = { [weak self] in
-            self?.isExpanded = true
-        }
-        handoff.onPictureInPictureEnded = { [weak self] restored in
-            guard let self, self.handoff.isActive else { return }
-            // Still on AirPlay: AVPlayer keeps the video on that screen.
-            if self.isAirPlayRouteActive {
-                self.handoff.purpose = .airPlay
-                return
-            }
-            // Closing the window in the background stops playback, as it
-            // does elsewhere; returning to the app carries on.
-            let keepsPlaying = self.handoff.isPlaying
-                && (restored || UIApplication.shared.applicationState == .active)
-            self.takeBackFromHandoff(playing: keepsPlaying)
         }
         audioRouteTask = Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: AVAudioSession.routeChangeNotification) {
@@ -1247,16 +1341,14 @@ extension TopiPlayerManager {
             guard !handoff.isActive, !handoff.isPreparing, !isAudioOnly, streamTarget != nil else { return }
             handoffTask?.cancel()
             handoffTask = Task { [weak self] in
-                _ = await self?.handOff(for: .airPlay)
+                _ = await self?.handOff()
             }
-        } else if handoff.purpose == .airPlay {
+        } else if handoff.isActive {
             takeBackFromHandoff()
         }
     }
 
-    /// A stream just started in mpv. If AVPlayer had the last video, it
-    /// takes on this one too (picture in picture carries on to the next
-    /// video); otherwise AirPlay may call for it.
+    /// A stream started in mpv; AVPlayer takes it too if it had the last video, else AirPlay may call for it
     fileprivate func followHandoff(to video: YouTubeVideo, startAt: Double?) {
         guard handoff.isActive else {
             followAudioRoute()
@@ -1276,14 +1368,13 @@ extension TopiPlayerManager {
 
     /// Loads the current video's HLS stream into AVPlayer, then switches
     /// over at mpv's position. False when the stream couldn't be loaded.
-    private func handOff(for purpose: AVHandoffPlayer.Purpose) async -> Bool {
+    private func handOff() async -> Bool {
         if handoff.isActive {
-            handoff.purpose = purpose
             return true
         }
         guard let video = currentVideo, streamTarget != nil else { return false }
-        handoff.preparing = purpose
-        defer { handoff.preparing = nil }
+        handoff.isPreparing = true
+        defer { handoff.isPreparing = false }
         let startAt = video.isLive ? nil : (playbackPosition ?? resumePosition)
         guard let url = await hlsURL(for: video), currentVideo?.videoId == video.videoId,
               await handoff.load(url: url, videoId: video.videoId, at: startAt),
@@ -1301,7 +1392,7 @@ extension TopiPlayerManager {
         // mpv kept playing while the stream loaded.
         let position = video.isLive ? nil : playbackPosition
         handoff.setSpeed(playbackSpeed)
-        handoff.purpose = purpose
+        handoff.isActive = true
         player.handOff(to: handoff)
         if let position {
             await handoff.seekExactly(to: position)
@@ -1309,6 +1400,7 @@ extension TopiPlayerManager {
         if wasPlaying {
             handoff.resume()
         }
+        refreshPictureInPicture()
         updateNowPlaying()
         return true
     }
@@ -1335,19 +1427,15 @@ extension TopiPlayerManager {
         handoffTask?.cancel()
         handoffTask = nil
         guard handoff.isActive else {
-            endAutomaticPictureInPicture()
             handoff.reset()
+            refreshPictureInPicture()
             return
         }
-        endAutomaticPictureInPicture()
         let position = currentVideo?.isLive == true ? nil : handoff.currentPosition
         let isPlaying = playing ?? handoff.isPlaying
-        let wasInPictureInPicture = handoff.isPictureInPictureActive
         handoff.reset()
         player.takeBack(seekTo: position, playing: isPlaying)
-        if wasInPictureInPicture {
-            handoff.stopPictureInPicture()
-        }
+        refreshPictureInPicture()
         updateNowPlaying()
     }
 
@@ -1362,11 +1450,10 @@ extension TopiPlayerManager {
     fileprivate func endHandoff() {
         handoffTask?.cancel()
         handoffTask = nil
-        if handoff.isPictureInPictureActive {
-            handoff.stopPictureInPicture()
-        }
         handoff.reset()
         player.releaseStandIn()
+        player.pictureInPicture.stop()
+        refreshPictureInPicture()
     }
 
     /// A live stream's player target is already its HLS playlist; anything
@@ -1374,9 +1461,6 @@ extension TopiPlayerManager {
     private func hlsURL(for video: YouTubeVideo) async -> URL? {
         if video.isLive, let target = streamTarget, target.hasPrefix("http") {
             return URL(string: target)
-        }
-        if let prefetchedHLS, prefetchedHLS.videoId == video.videoId {
-            return prefetchedHLS.url
         }
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         do {
@@ -1454,7 +1538,7 @@ extension TopiPlayerManager {
     /// Pauses the main video (saving where it got to) so another player
     /// can have the sound.
     func pauseForExternalPlayback() {
-        if case .playing = player.state {
+        if player.state.isPlaying {
             player.pause()
             saveCurrentProgress()
             updateNowPlaying()
@@ -1488,6 +1572,13 @@ extension TopiPlayerManager {
 
     private func skipSponsorSegmentIfNeeded() {
         guard isPlayingNow, let position = playbackPosition else { return }
+        // Loop goes back to the start without an event, so a jump from the end to the start skips them all again
+        if isLooping, position < 2,
+           furthestPlayedPosition > max(player.durationSeconds - 2, position + 1) {
+            skippedSegmentIDs = []
+            furthestPlayedPosition = position
+        }
+        furthestPlayedPosition = max(furthestPlayedPosition, position)
         let settings = TopiSettings.shared
         guard let segment = sponsorSegments.first(where: { segment in
             !skippedSegmentIDs.contains(segment.id)
@@ -1496,6 +1587,8 @@ extension TopiPlayerManager {
                 && settings.sponsorBlockAction(for: segment.category) == .skip
         }) else { return }
         skippedSegmentIDs.insert(segment.id)
+        // A skip to the end wraps straight to the start while looping
+        furthestPlayedPosition = max(furthestPlayedPosition, segment.end)
         seek(to: segment.end)
         updateNowPlaying()
         ToastCenter.shared.show("Skipped \(segment.category.title.lowercased())", systemImage: "forward.fill")
@@ -1505,57 +1598,10 @@ extension TopiPlayerManager {
 // MARK: - Picture in picture on leaving the app
 
 extension TopiPlayerManager {
-    /// Leaving the app mid-video starts picture in picture, the way
-    /// YouTube does. mpv can't do picture in picture, so AVPlayer takes over
-    /// as the app starts to go (the scene turns inactive) and the system
-    /// opens the window once the app is in the background.
+    /// The system opens picture in picture itself on backgrounding; this only refreshes the player's say first
     func scenePhaseChanged(from oldPhase: ScenePhase, to phase: ScenePhase) {
         if oldPhase == .active, phase == .inactive {
-            startAutomaticPictureInPictureIfNeeded()
-        } else if phase == .active, isAutomaticPictureInPicture, !handoff.isPictureInPictureActive {
-            // Back without leaving (Control Center, a notification): mpv
-            // keeps the video.
-            takeBackFromHandoff()
-        }
-    }
-
-    private func startAutomaticPictureInPictureIfNeeded() {
-        guard isPlayingNow, canStartPictureInPicture,
-              !handoff.isActive, !handoff.isPreparing, currentVideo != nil else { return }
-        isAutomaticPictureInPicture = true
-        handoff.setAutomaticPictureInPicture(true)
-        handoffTask?.cancel()
-        handoffTask = Task { [weak self] in
-            guard let self else { return }
-            guard await self.handOff(for: .pictureInPicture), !Task.isCancelled else {
-                self.endAutomaticPictureInPicture()
-                return
-            }
-            // Ready too late: picture in picture can't start from the
-            // background, so mpv carries on with the sound.
-            if UIApplication.shared.applicationState == .background, !self.handoff.isPictureInPictureActive {
-                self.takeBackFromHandoff(playing: true)
-            }
-        }
-    }
-
-    fileprivate func endAutomaticPictureInPicture() {
-        guard isAutomaticPictureInPicture else { return }
-        isAutomaticPictureInPicture = false
-        handoff.setAutomaticPictureInPicture(false)
-    }
-
-    /// Looks up the HLS stream AVPlayer would need while the video plays,
-    /// so the switch fits in the moment it takes to leave the app.
-    fileprivate func prefetchHLSForPictureInPicture(_ video: YouTubeVideo) {
-        guard !video.isLive, !isAudioOnly,
-              handoff.supportsPictureInPicture, prefetchedHLS?.videoId != video.videoId else { return }
-        let client = session?.client ?? InnerTubeClient(config: .youtube)
-        Task { [weak self] in
-            guard let manifest = try? await StreamFallback.resolveHLSManifest(videoId: video.videoId, using: client),
-                  let url = URL(string: manifest),
-                  let self, self.currentVideo?.videoId == video.videoId else { return }
-            self.prefetchedHLS = (video.videoId, url)
+            refreshPictureInPicture()
         }
     }
 }

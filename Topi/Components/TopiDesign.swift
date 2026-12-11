@@ -100,14 +100,11 @@ struct CompactVideoRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            YouTubeVideoThumbnail(
-                url: video.thumbnailURL.flatMap(URL.init(string:)),
-                placeholder: "play.rectangle"
-            )
+            VideoThumbnailImage(video: video)
             .frame(width: thumbnailWidth, height: thumbnailWidth * 9 / 16)
             .overlay(alignment: .bottom) {
                 if !video.isLive {
-                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: TopiTheme.smallThumbRadius, style: .continuous))
@@ -119,7 +116,7 @@ struct CompactVideoRow: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(video.title.isEmpty ? "Untitled video" : video.title)
+                VideoTitleText(video: video)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -224,6 +221,9 @@ extension TabHeader where Trailing == EmptyView {
 
 /// The signed-in account's picture; opens account settings.
 struct AccountButton: View {
+    /// The bare picture, a little larger than the navigation bar's buttons
+    private let size: CGFloat = 36
+
     @Environment(YouTubeAccountSession.self) private var session
 
     var body: some View {
@@ -232,11 +232,12 @@ struct AccountButton: View {
         } label: {
             Group {
                 if case .signedIn(let account) = session.state {
-                    AvatarView(urlString: account.thumbnailUrl, size: 30)
+                    AvatarView(urlString: account.thumbnailUrl, size: size)
                 } else {
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 22, weight: .regular))
-                        .frame(width: 30, height: 30)
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TopiTheme.toolbarRed)
+                        .frame(width: size, height: size)
                 }
             }
             .contentShape(Circle())
@@ -248,8 +249,7 @@ struct AccountButton: View {
 
 // MARK: - Buttons
 
-/// A filled capsule: the default for chips and secondary actions. The one
-/// you're on is filled with the accent red.
+/// A Liquid Glass capsule for chips and secondary actions; the current one is red; group in `TopiChipRow`
 struct TopiChipStyle: ButtonStyle {
     var isSelected = false
 
@@ -260,8 +260,8 @@ struct TopiChipStyle: ButtonStyle {
             .foregroundStyle(isSelected ? Color.white : Color.primary)
             .padding(.horizontal, 14)
             .frame(height: TopiTheme.chipHeight)
-            .background(isSelected ? TopiTheme.accent : TopiTheme.chip, in: Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(Capsule())
+            .glassEffect(.regular.tint(isSelected ? TopiTheme.accent : nil).interactive(), in: .capsule)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -272,7 +272,27 @@ extension ButtonStyle where Self == TopiChipStyle {
     static func topiChip(selected: Bool) -> TopiChipStyle { TopiChipStyle(isSelected: selected) }
 }
 
-/// The high-contrast pill for the main action on a page (Subscribe, Sign In).
+/// A side-scrolling row of glass chips in one container so neighbours blend; glass can spill past the edges
+struct TopiChipRow<Content: View>: View {
+    var verticalPadding: CGFloat = 0
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    content
+                }
+            }
+            .padding(.horizontal, TopiTheme.pagePadding)
+            .padding(.vertical, verticalPadding)
+        }
+        .scrollClipDisabled()
+        .scrollIndicators(.hidden)
+    }
+}
+
+/// The high-contrast glass pill for a page's main action (Subscribe, Sign In): white in dark mode, else black
 struct TopiProminentStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -280,10 +300,42 @@ struct TopiProminentStyle: ButtonStyle {
             .foregroundStyle(TopiTheme.onChipSelected)
             .padding(.horizontal, 18)
             .frame(height: TopiTheme.pillHeight)
-            .background(TopiTheme.chipSelected, in: Capsule())
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(Capsule())
+            .glassEffect(.regular.tint(TopiTheme.chipSelected).interactive(), in: .capsule)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// A round glass button for a lone icon
+struct TopiGlassIconStyle: ButtonStyle {
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(Color.primary)
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == TopiGlassIconStyle {
+    static func topiGlassIcon(size: CGFloat) -> TopiGlassIconStyle { TopiGlassIconStyle(size: size) }
+}
+
+extension Glass {
+    /// Glass over video: tinted dark so light glass doesn't hide the white icons on a bright frame
+    static var topiPlayer: Glass { .regular.tint(.black.opacity(0.45)) }
+}
+
+extension View {
+    /// A glass card for grouped content: shelves, the comments teaser
+    func topiGlassCard(cornerRadius: CGFloat = 16, interactive: Bool = false) -> some View {
+        glassEffect(.regular.interactive(interactive), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 

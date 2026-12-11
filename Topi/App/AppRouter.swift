@@ -9,12 +9,24 @@ import Observation
 import SwiftUI
 import SwiftyTube
 
-enum AppTab: Hashable {
+enum AppTab: String, Hashable, CaseIterable, Identifiable {
     case home
     case shorts
     case subscriptions
     case library
     case search
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .shorts: return "Shorts"
+        case .subscriptions: return "Subscriptions"
+        case .library: return "Library"
+        case .search: return "Search"
+        }
+    }
 }
 
 extension EnvironmentValues {
@@ -35,6 +47,11 @@ struct PlaylistRoute: Hashable {
     let title: String
 }
 
+/// Every channel you subscribe to, A–Z, and your groups of them
+struct AllSubscriptionsRoute: Hashable {}
+
+struct NotificationsRoute: Hashable {}
+
 /// A Shorts pager over a fixed list, starting at `startIndex`.
 struct ShortsRoute: Hashable {
     let videos: [YouTubeVideo]
@@ -49,7 +66,8 @@ struct ShortsRoute: Hashable {
 @MainActor
 @Observable
 final class AppRouter {
-    var selectedTab: AppTab = .home
+    /// Starts on the tab picked in Settings
+    var selectedTab: AppTab = TopiSettings.shared.startTab
     private var paths: [AppTab: NavigationPath] = [:]
 
     /// The channel page now on screen, if any. Pages report themselves on
@@ -73,13 +91,22 @@ final class AppRouter {
     /// so the page is visible.
     func openChannel(_ route: ChannelRoute, player: TopiPlayerManager) {
         guard !route.channelId.isEmpty else { return }
-        if player.isExpanded {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                player.isExpanded = false
-            }
-        }
+        minimize(player)
         guard visibleChannel?.channelId != route.channelId else { return }
         paths[selectedTab, default: NavigationPath()].append(route)
+    }
+
+    /// Pushes a page from over the player, minimizing it so the page shows
+    func openPage(_ value: some Hashable, player: TopiPlayerManager) {
+        minimize(player)
+        push(value)
+    }
+
+    private func minimize(_ player: TopiPlayerManager) {
+        guard player.isExpanded else { return }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            player.isExpanded = false
+        }
     }
 
     func channelPageAppeared(_ page: UUID, channelId: String) {
@@ -107,6 +134,18 @@ extension View {
             }
             .navigationDestination(for: ShortsRoute.self) { route in
                 ShortsListView(videos: route.videos, startIndex: route.startIndex)
+            }
+            .navigationDestination(for: AllSubscriptionsRoute.self) { _ in
+                AllSubscriptionsView()
+            }
+            .navigationDestination(for: NotificationsRoute.self) { _ in
+                NotificationsView()
+            }
+            .navigationDestination(for: HashtagRoute.self) { route in
+                HashtagView(route: route)
+            }
+            .navigationDestination(for: PostRoute.self) { route in
+                PostDetailView(route: route)
             }
     }
 }

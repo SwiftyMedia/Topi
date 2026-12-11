@@ -18,14 +18,13 @@ struct YouTubeLoginView: View {
 
     var body: some View {
         NavigationStack(path: router.path(for: .home)) {
-            VStack(spacing: 0) {
-                TabHeader("Home") { AccountButton() }
-                homeView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .background(TopiTheme.background.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .appDestinations()
+            homeView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(TopiTheme.background.ignoresSafeArea())
+                .navigationTitle("Home")
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar { TabRootToolbar(isSignedIn: session.isSignedIn) }
+                .appDestinations()
         }
         .task(id: session.state) {
             switch session.state {
@@ -107,19 +106,15 @@ struct YouTubeLoginView: View {
 
     /// Quick filters over the feed: hide Shorts, only live, only new.
     private var filterChips: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(HomeFilter.allCases) { option in
-                    Button(option.title) {
-                        TopiHaptics.selection()
-                        withAnimation(.easeInOut(duration: 0.2)) { filter = option }
-                    }
-                    .buttonStyle(.topiChip(selected: filter == option))
+        TopiChipRow {
+            ForEach(HomeFilter.allCases) { option in
+                Button(option.title) {
+                    TopiHaptics.selection()
+                    withAnimation(.easeInOut(duration: 0.2)) { filter = option }
                 }
+                .buttonStyle(.topiChip(selected: filter == option))
             }
-            .padding(.horizontal, TopiTheme.pagePadding)
         }
-        .scrollIndicators(.hidden)
     }
 }
 
@@ -160,10 +155,7 @@ enum HomeFilter: String, CaseIterable, Identifiable {
         case .live:
             return videos.filter(\.isLive)
         case .unwatched:
-            let store = PlaybackProgressStore.shared
-            return videos.filter {
-                store.watchedFraction(for: $0.videoId, durationSeconds: $0.durationSeconds) == nil
-            }
+            return videos.filter { !FeedPreferences.isStarted($0) }
         }
     }
 }

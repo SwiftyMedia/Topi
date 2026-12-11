@@ -16,4 +16,5 @@ enum TopiLog {
     nonisolated static let subscriptions = Logger(subsystem: "com.topi.app", category: "Subscriptions")
     nonisolated static let library = Logger(subsystem: "com.topi.app", category: "Library")
     nonisolated static let comments = Logger(subsystem: "com.topi.app", category: "Comments")
+    nonisolated static let notifications = Logger(subsystem: "com.topi.app", category: "Notifications")
 }

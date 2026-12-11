@@ -34,6 +34,14 @@ struct AccountSettingsView: View {
                     SettingsLink("Feed", systemImage: "square.grid.2x2.fill", color: .orange) {
                         FeedSettingsPage()
                     }
+                    SettingsLink(
+                        "Notifications",
+                        systemImage: "bell.badge.fill",
+                        color: .red,
+                        value: settings.notificationAlerts ? "On" : "Off"
+                    ) {
+                        NotificationSettingsPage()
+                    }
                 }
 
                 Section {
@@ -61,6 +69,14 @@ struct AccountSettingsView: View {
                         value: settings.sponsorBlockOn ? "On" : "Off"
                     ) {
                         SponsorBlockSettingsPage()
+                    }
+                    SettingsLink(
+                        "DeArrow",
+                        systemImage: "arrow.down.right.and.arrow.up.left",
+                        color: .teal,
+                        value: settings.deArrowOn ? "On" : "Off"
+                    ) {
+                        DeArrowSettingsPage()
                     }
                     Toggle(isOn: $settings.returnDislikesOn) {
                         SettingsLabel("Return YouTube Dislike", systemImage: "hand.thumbsdown.fill", color: .pink)

@@ -153,21 +153,21 @@ struct LibraryView: View {
                         Text("Logout")
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .tint(TopiTheme.accent)
                 .disabled(isSigningOut)
             } else {
                 Button("Login") {
                     session.requestSignIn()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(TopiTheme.accent)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TopiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .topiGlassCard()
         .confirmationDialog(
             "Sign out of YouTube?",
             isPresented: $isConfirmingSignOut,
@@ -257,8 +257,8 @@ private struct LibraryTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(TopiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .topiGlassCard(interactive: true)
     }
 }
 
@@ -269,14 +269,11 @@ struct CarouselVideoCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            YouTubeVideoThumbnail(
-                url: video.thumbnailURL.flatMap(URL.init(string:)),
-                placeholder: "play.rectangle"
-            )
+            VideoThumbnailImage(video: video)
             .frame(width: width, height: width * 9 / 16)
             .overlay(alignment: .bottom) {
                 if !video.isLive {
-                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds)
+                    WatchProgressBar(videoId: video.videoId, durationSeconds: video.durationSeconds, youTubePercent: video.watchedPercent)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: TopiTheme.smallThumbRadius, style: .continuous))
@@ -288,7 +285,7 @@ struct CarouselVideoCard: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(video.title.isEmpty ? "Untitled video" : video.title)
+                VideoTitleText(video: video)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)

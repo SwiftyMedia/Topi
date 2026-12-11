@@ -11,77 +11,298 @@ import SwiftyTube
 /// What sits beside the video in fullscreen.
 enum FullscreenPanel: Equatable {
     case chat
+    case comments
     case suggestions
 }
 
-/// The controls over the video:
-/// - top: minimize (or the title in fullscreen), then AirPlay, picture in
-///   picture, captions, the settings gear and, in fullscreen, the lock;
-/// - middle: previous, play / pause, next;
-/// - bottom: time and chapter, speed, fullscreen, the seek bar.
-///
-/// They fade out rather than leave, so a menu opened from them stays open
-/// when they auto-hide.
+/// The portrait player's controls over the video; fullscreen has its own, `FullscreenControlsOverlay`
 struct PlayerControlsOverlay: View {
     let video: YouTubeVideo
     @Binding var showControls: Bool
-    @Binding var isLocked: Bool
-    @Binding var fullscreenPanel: FullscreenPanel?
     let onCollapse: () -> Void
     let onSetFullscreen: (Bool) -> Void
 
     @Environment(TopiPlayerManager.self) private var playerManager
-    @State private var settings = TopiSettings.shared
     /// Bumped by every button, which restarts the auto-hide countdown.
     @State private var interactions = 0
 
-    private var isFullscreen: Bool { playerManager.isFullscreen }
     private var hasStream: Bool { playerManager.streamTarget != nil }
-    private var isVisible: Bool { !hasStream || (showControls && !isLocked) }
 
     var body: some View {
         ZStack {
             if hasStream {
-                scrim
+                PlayerScrim()
             }
 
             VStack(spacing: 0) {
                 topBar
                 Spacer(minLength: 0)
                 if hasStream {
-                    bottomBar
+                    PlayerTimeline(video: video, onInteraction: bump) {
+                        if !video.isLive {
+                            PlayerSpeedBadge()
+                        }
+                        PlayerFullscreenButton(isFullscreen: false) {
+                            bump()
+                            onSetFullscreen(true)
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, isFullscreen ? 20 : 10)
-            .padding(.top, isFullscreen ? 12 : 8)
-            .padding(.bottom, isFullscreen ? 8 : 0)
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
 
-            centre
+            if hasStream {
+                PlayerTransportControls(onInteraction: bump)
+            } else {
+                PlayerStreamStatus()
+            }
         }
-        .opacity(isVisible ? 1 : 0)
-        .allowsHitTesting(isVisible)
-        .accessibilityHidden(!isVisible)
-        .animation(.easeInOut(duration: 0.2), value: isVisible)
-        .task(id: AutoHide(isVisible: isVisible, isPlaying: isPlaying, interactions: interactions)) {
-            guard hasStream, isVisible, isPlaying else { return }
-            try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { showControls = false }
-        }
-    }
-
-    private struct AutoHide: Hashable {
-        let isVisible: Bool
-        let isPlaying: Bool
-        let interactions: Int
+        .playerControlsVisibility(showControls: $showControls, isLocked: false, interactions: interactions)
     }
 
     private func bump() {
         interactions += 1
     }
 
-    /// Dims the picture so white controls read over any frame.
-    private var scrim: some View {
+    private var topBar: some View {
+        // The row's glass drawn together; no spacing, so neighbours never blend
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    bump()
+                    onCollapse()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .playerIconButton()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Minimize")
+
+                Spacer(minLength: 8)
+
+                PlayerButtonGroup {
+                    PlayerTopButtons(onInteraction: bump)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+extension View {
+    /// Fades instead of removing, so a menu opened from the controls survives auto-hide (idle while playing)
+    func playerControlsVisibility(showControls: Binding<Bool>, isLocked: Bool, interactions: Int) -> some View {
+        modifier(PlayerControlsVisibility(showControls: showControls, isLocked: isLocked, interactions: interactions))
+    }
+}
+
+private struct PlayerControlsVisibility: ViewModifier {
+    @Binding var showControls: Bool
+    let isLocked: Bool
+    let interactions: Int
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    private var hasStream: Bool { playerManager.streamTarget != nil }
+    private var isVisible: Bool { !hasStream || (showControls && !isLocked) }
+
+    private var isPlaying: Bool { playerManager.player.state.isPlaying }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isVisible ? 1 : 0)
+            .allowsHitTesting(isVisible)
+            .accessibilityHidden(!isVisible)
+            .animation(.easeInOut(duration: 0.2), value: isVisible)
+            // Controls sit on video, so they're dark in light mode too
+            .environment(\.colorScheme, .dark)
+            .task(id: AutoHide(
+                isVisible: isVisible,
+                isPlaying: isPlaying,
+                isScrubbing: playerManager.isScrubbing,
+                interactions: interactions
+            )) {
+                // A long scrub keeps the controls up; the countdown restarts on release
+                guard hasStream, isVisible, isPlaying, !playerManager.isScrubbing else { return }
+                try? await Task.sleep(for: .seconds(3.5))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) { showControls = false }
+            }
+    }
+
+    private struct AutoHide: Hashable {
+        let isVisible: Bool
+        let isPlaying: Bool
+        let isScrubbing: Bool
+        let interactions: Int
+    }
+}
+
+/// AirPlay, captions and the settings gear in both players; no PiP button, leaving the app starts it
+struct PlayerTopButtons<MenuTop: View, MenuBottom: View>: View {
+    var onInteraction: () -> Void = {}
+    /// Items added to the top of the gear's menu
+    @ViewBuilder var menuTop: MenuTop
+    /// Sections added to the end of the gear's menu
+    @ViewBuilder var menuBottom: MenuBottom
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        AirPlayRoutePicker()
+            .playerIconButton()
+            .accessibilityLabel("AirPlay")
+
+        if playerManager.streamTarget != nil, !playerManager.captionTracks.isEmpty {
+            PlayerCaptionsMenu(onInteraction: onInteraction) {
+                Image(systemName: playerManager.selectedCaptionTrack == nil
+                      ? "captions.bubble"
+                      : "captions.bubble.fill")
+                    .playerIconButton()
+            }
+            .accessibilityLabel("Captions")
+        }
+
+        PlayerSettingsMenu(onInteraction: onInteraction) { menuTop } bottom: { menuBottom }
+    }
+}
+
+extension PlayerTopButtons where MenuTop == EmptyView, MenuBottom == EmptyView {
+    init(onInteraction: @escaping () -> Void = {}) {
+        self.init(onInteraction: onInteraction) { EmptyView() } menuBottom: { EmptyView() }
+    }
+}
+
+/// Previous, play / pause and next; they fade while scrubbing so the seek preview has room
+struct PlayerTransportControls: View {
+    var playSize: CGFloat = 62
+    var spacing: CGFloat = 48
+    var onInteraction: () -> Void = {}
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            skipButton("backward.end.fill", label: "Previous video", isEnabled: playerManager.hasPreviousVideo) {
+                playerManager.playPreviousVideo()
+            }
+            PlayPauseButton(size: playSize, onInteraction: onInteraction)
+            skipButton("forward.end.fill", label: "Next video", isEnabled: playerManager.hasNextVideo) {
+                playerManager.playNextVideo()
+            }
+        }
+        .opacity(playerManager.isScrubbing ? 0 : 1)
+        .allowsHitTesting(!playerManager.isScrubbing)
+        .animation(.easeOut(duration: 0.15), value: playerManager.isScrubbing)
+    }
+
+    private func skipButton(
+        _ systemImage: String,
+        label: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            onInteraction()
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: playSize * 0.33, weight: .semibold))
+                .foregroundStyle(.white)
+                .playerGlyphShadow()
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The seek bar under the time and chapter (or live badge), with `accessory` at the end of that row
+struct PlayerTimeline<Accessory: View>: View {
+    let video: YouTubeVideo
+    var onInteraction: () -> Void = {}
+    @ViewBuilder let accessory: Accessory
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        if video.isLive {
+            HStack(spacing: 8) {
+                LiveBadge()
+                Spacer(minLength: 8)
+                accessory
+            }
+            .padding(.bottom, 10)
+        } else if playerManager.player.durationSeconds > 0 {
+            PlayerSeekBar(
+                player: playerManager.player,
+                chapters: playerManager.chapters,
+                segments: playerManager.sponsorSegments,
+                storyboard: playerManager.storyboard,
+                onSeek: { seconds in
+                    onInteraction()
+                    playerManager.seek(to: seconds)
+                },
+                onScrubbingChanged: { playerManager.isScrubbing = $0 },
+                accessory: { accessory }
+            )
+            .padding(.horizontal, 4)
+        } else {
+            HStack(spacing: 8) {
+                Spacer()
+                accessory
+            }
+            .padding(.bottom, 10)
+        }
+    }
+}
+
+/// The speed, while it isn't normal
+struct PlayerSpeedBadge: View {
+    @State private var settings = TopiSettings.shared
+
+    var body: some View {
+        if abs(settings.playbackSpeed - 1) > 0.01 {
+            let label = TopiPlaybackSpeed.label(for: settings.playbackSpeed)
+            Text(label)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(.white.opacity(0.2), in: Capsule())
+                .accessibilityLabel("Speed \(label)")
+        }
+    }
+}
+
+/// Enters fullscreen or leaves it, from the same corner in both players
+struct PlayerFullscreenButton: View {
+    let isFullscreen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .playerGlyphShadow()
+                // Apple's minimum width; kept short so the time row stays low
+                .frame(width: 44, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Fullscreen")
+    }
+}
+
+/// Dims the picture so white controls read over any frame
+struct PlayerScrim: View {
+    var body: some View {
         ZStack {
             Color.black.opacity(0.28)
             LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .center)
@@ -90,151 +311,14 @@ struct PlayerControlsOverlay: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
+}
 
-    // MARK: - Top
+/// Before the stream starts: a spinner, or why it failed and a retry
+struct PlayerStreamStatus: View {
+    @Environment(TopiPlayerManager.self) private var playerManager
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                bump()
-                if isFullscreen {
-                    onSetFullscreen(false)
-                } else {
-                    onCollapse()
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .playerIconButton()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Minimize")
-
-            if isFullscreen {
-                titleBlock
-            }
-
-            Spacer(minLength: 8)
-
-            if isFullscreen, playerManager.liveChat != nil {
-                panelButton(.chat, systemImage: "bubble.left.and.bubble.right", label: "Chat")
-            }
-            if isFullscreen, !playerManager.relatedVideos.isEmpty {
-                panelButton(.suggestions, systemImage: "rectangle.stack", label: "Suggestions")
-            }
-
-            AirPlayRoutePicker()
-                .frame(width: 38, height: 38)
-                .glassEffect(.regular, in: .circle)
-                .accessibilityLabel("AirPlay")
-
-            if playerManager.handoff.supportsPictureInPicture {
-                pictureInPictureButton
-            }
-
-            if hasStream, !playerManager.captionTracks.isEmpty {
-                PlayerCaptionsMenu(onInteraction: bump) {
-                    Image(systemName: playerManager.selectedCaptionTrack == nil
-                          ? "captions.bubble"
-                          : "captions.bubble.fill")
-                        .playerIconButton()
-                }
-                .accessibilityLabel("Captions")
-            }
-
-            PlayerSettingsMenu(onInteraction: bump)
-
-            if isFullscreen, hasStream {
-                Button {
-                    TopiHaptics.selection()
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isLocked = true
-                        showControls = false
-                    }
-                } label: {
-                    Image(systemName: "lock.fill")
-                        .playerIconButton()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Lock controls")
-            }
-        }
-    }
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(video.title.isEmpty ? "Untitled video" : video.title)
-                .font(.system(size: 16, weight: .semibold))
-            if let channel = video.channelTitle, !channel.isEmpty {
-                Text(channel)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-        }
-        .lineLimit(1)
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.5), radius: 3)
-        .padding(.leading, 4)
-    }
-
-    private func panelButton(_ panel: FullscreenPanel, systemImage: String, label: String) -> some View {
-        let isOpen = fullscreenPanel == panel
-        return Button {
-            bump()
-            withAnimation(.easeInOut(duration: 0.25)) {
-                fullscreenPanel = isOpen ? nil : panel
-            }
-        } label: {
-            Image(systemName: isOpen ? "\(systemImage).fill" : systemImage)
-                .playerIconButton()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isOpen ? "Hide \(label.lowercased())" : "Show \(label.lowercased())")
-    }
-
-    private var pictureInPictureButton: some View {
-        let handoff = playerManager.handoff
-        return Button {
-            bump()
-            playerManager.togglePictureInPicture()
-        } label: {
-            Group {
-                if handoff.preparing == .pictureInPicture {
-                    ProgressView()
-                        .tint(.white)
-                } else {
-                    Image(systemName: handoff.isPictureInPictureActive ? "pip.exit" : "pip.enter")
-                }
-            }
-            .playerIconButton()
-        }
-        .buttonStyle(.plain)
-        .disabled(!handoff.isPictureInPictureActive && !playerManager.canStartPictureInPicture)
-        .accessibilityLabel(handoff.isPictureInPictureActive ? "Stop picture in picture" : "Picture in picture")
-    }
-
-    // MARK: - Middle
-
-    @ViewBuilder
-    private var centre: some View {
-        if hasStream {
-            HStack(spacing: isFullscreen ? 72 : 48) {
-                transportButton(
-                    "backward.end.fill",
-                    label: "Previous video",
-                    isEnabled: playerManager.hasPreviousVideo
-                ) {
-                    playerManager.playPreviousVideo()
-                }
-                playPauseButton
-                transportButton(
-                    "forward.end.fill",
-                    label: "Next video",
-                    isEnabled: playerManager.hasNextVideo
-                ) {
-                    playerManager.playNextVideo()
-                }
-            }
-        } else if let errorMessage = playerManager.streamError, !playerManager.isLoadingStream {
+    var body: some View {
+        if let errorMessage = playerManager.streamError, !playerManager.isLoadingStream {
             VStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title2)
@@ -257,130 +341,39 @@ struct PlayerControlsOverlay: View {
                 .tint(.white)
         }
     }
+}
 
-    private var playPauseButton: some View {
-        let size: CGFloat = isFullscreen ? 76 : 62
-        return Button {
-            bump()
+/// The bare play / pause button, a spinner while buffering
+struct PlayPauseButton: View {
+    let size: CGFloat
+    var onInteraction: () -> Void = {}
+
+    @Environment(TopiPlayerManager.self) private var playerManager
+
+    var body: some View {
+        let isPlaying = playerManager.player.state.isPlaying
+        Button {
+            onInteraction()
             playerManager.togglePlayPause()
         } label: {
             Group {
-                if isBuffering {
+                if playerManager.player.state.isWaiting {
                     ProgressView()
-                        .controlSize(.large)
+                        .controlSize(size > 50 ? .large : .regular)
                         .tint(.white)
                 } else {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: isFullscreen ? 32 : 26, weight: .semibold))
+                        .font(.system(size: size * 0.42, weight: .semibold))
                         .contentTransition(.symbolEffect(.replace))
                 }
             }
             .foregroundStyle(.white)
+            .playerGlyphShadow()
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .glassEffect(.regular, in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
-    }
-
-    private func transportButton(
-        _ systemImage: String,
-        label: String,
-        isEnabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            bump()
-            action()
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: isFullscreen ? 24 : 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.4), radius: 4)
-                .frame(width: 48, height: 48)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.35)
-        .accessibilityLabel(label)
-    }
-
-    // MARK: - Bottom
-
-    @ViewBuilder
-    private var bottomBar: some View {
-        if video.isLive {
-            HStack(spacing: 8) {
-                LiveBadge()
-                Spacer(minLength: 8)
-                bottomAccessories
-            }
-            .padding(.bottom, 10)
-        } else if playerManager.player.durationSeconds > 0 {
-            PlayerSeekBar(
-                player: playerManager.player,
-                chapters: playerManager.chapters,
-                segments: playerManager.sponsorSegments,
-                onSeek: { seconds in
-                    bump()
-                    playerManager.seek(to: seconds)
-                },
-                accessory: { bottomAccessories }
-            )
-            .padding(.horizontal, isFullscreen ? 0 : 4)
-        } else {
-            HStack {
-                Spacer()
-                bottomAccessories
-            }
-            .padding(.bottom, 10)
-        }
-    }
-
-    private var bottomAccessories: some View {
-        HStack(spacing: 6) {
-            if abs(settings.playbackSpeed - 1) > 0.01, !video.isLive {
-                Text(TopiPlaybackSpeed.label(for: settings.playbackSpeed))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .frame(height: 22)
-                    .background(.white.opacity(0.2), in: Capsule())
-                    .accessibilityLabel("Speed \(TopiPlaybackSpeed.label(for: settings.playbackSpeed))")
-            }
-
-            Button {
-                bump()
-                onSetFullscreen(!isFullscreen)
-            } label: {
-                Image(systemName: isFullscreen
-                      ? "arrow.down.right.and.arrow.up.left"
-                      : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 3)
-                    .frame(width: 36, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Fullscreen")
-        }
-    }
-
-    // MARK: - State
-
-    private var isPlaying: Bool {
-        if case .playing = playerManager.player.state { return true }
-        return false
-    }
-
-    private var isBuffering: Bool {
-        switch playerManager.player.state {
-        case .buffering, .loading: return true
-        default: return false
-        }
     }
 }
 
@@ -394,6 +387,7 @@ struct FullscreenSuggestionsPanel: View {
     @Environment(TopiPlayerManager.self) private var playerManager
 
     var body: some View {
+        let relatedVideos = playerManager.visibleRelatedVideos
         VStack(spacing: 0) {
             HStack {
                 Text("Up next")
@@ -414,7 +408,7 @@ struct FullscreenSuggestionsPanel: View {
 
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(playerManager.relatedVideos, id: \.videoId) { related in
+                    ForEach(relatedVideos, id: \.videoId) { related in
                         Button {
                             playerManager.playNow(related)
                         } label: {
@@ -422,7 +416,7 @@ struct FullscreenSuggestionsPanel: View {
                         }
                         .buttonStyle(.plain)
                         .onAppear {
-                            if related.videoId == playerManager.relatedVideos.last?.videoId {
+                            if related.videoId == relatedVideos.last?.videoId {
                                 Task { await playerManager.loadMoreRelated() }
                             }
                         }
