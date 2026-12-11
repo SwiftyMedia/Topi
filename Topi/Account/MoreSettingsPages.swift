@@ -17,7 +17,18 @@ struct PrivacySettingsPage: View {
     var body: some View {
         List {
             Section {
+                Toggle("Pause History", isOn: $settings.isHistoryPaused)
+            } footer: {
+                Text(
+                    "While paused, nothing you watch or search is kept on this device or sent to YouTube: no History, "
+                        + "no resume positions, no recent searches, and searches are made signed out. "
+                        + "The switches below keep their settings for when you resume."
+                )
+            }
+
+            Section {
                 Toggle("Save Watch History", isOn: $settings.saveWatchHistory)
+                    .disabled(settings.isHistoryPaused)
                 Button("Clear Watch History", role: .destructive) {
                     session.clearLocalHistory()
                 }
@@ -30,6 +41,7 @@ struct PrivacySettingsPage: View {
 
             Section {
                 Toggle("Send Watch Activity to YouTube", isOn: $settings.sendWatchActivity)
+                    .disabled(settings.isHistoryPaused)
             } header: {
                 Text("YouTube")
             } footer: {
@@ -41,6 +53,7 @@ struct PrivacySettingsPage: View {
 
             Section {
                 Toggle("Save Search History", isOn: $settings.saveSearchHistory)
+                    .disabled(settings.isHistoryPaused)
                 Button("Clear Search History", role: .destructive) {
                     recentSearches.clear()
                 }

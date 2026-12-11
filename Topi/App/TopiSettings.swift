@@ -94,6 +94,7 @@ final class TopiSettings {
         static let saveWatchHistory = "topi.settings.saveWatchHistory"
         static let sendWatchActivity = "topi.settings.sendWatchActivity"
         static let saveSearchHistory = "topi.settings.saveSearchHistory"
+        static let historyPaused = "topi.settings.historyPaused"
         static let playbackSpeed = "topi.settings.playbackSpeed"
         static let autoplayNext = "topi.settings.autoplayNext"
         static let skipSeconds = "topi.settings.skipSeconds"
@@ -267,6 +268,16 @@ final class TopiSettings {
         didSet { defaults.set(saveSearchHistory, forKey: Keys.saveSearchHistory) }
     }
 
+    /// One switch over the rest: while on, nothing watched or searched is kept here or sent to YouTube; the others keep their values
+    var isHistoryPaused: Bool {
+        didSet { defaults.set(isHistoryPaused, forKey: Keys.historyPaused) }
+    }
+
+    /// What gets recorded right now: each switch, unless history is paused
+    var keepsWatchHistory: Bool { saveWatchHistory && !isHistoryPaused }
+    var reportsWatchActivity: Bool { sendWatchActivity && !isHistoryPaused }
+    var keepsSearchHistory: Bool { saveSearchHistory && !isHistoryPaused }
+
     // MARK: Extras
 
     var sponsorBlockOn: Bool {
@@ -356,6 +367,7 @@ final class TopiSettings {
         // Watch activity used to follow the history switch.
         sendWatchActivity = bool(Keys.sendWatchActivity, default: saveHistory)
         saveSearchHistory = bool(Keys.saveSearchHistory, default: true)
+        isHistoryPaused = bool(Keys.historyPaused, default: false)
 
         sponsorBlockOn = bool(Keys.sponsorBlockOn, default: false)
         let rawActions = defaults.dictionary(forKey: Keys.sponsorBlockActions) as? [String: String] ?? [:]

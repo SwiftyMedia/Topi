@@ -53,6 +53,77 @@ final class YouTubeSearchModel {
         }
     }
 
+    /// "All" results grouped by kind, as Trop does, instead of YouTube's interleaved list
+    struct Sections {
+        /// YouTube's first result, when it's a channel: the one searched for
+        var topChannel: YouTubeChannel?
+        var videos: [YouTubeVideo] = []
+        var shorts: [YouTubeVideo] = []
+        var channels: [YouTubeChannel] = []
+        var playlists: [YouTubePlaylist] = []
+        /// Titled groups YouTube adds ("People also watched"), kept apart from the results
+        var shelves: [YouTubeShelf] = []
+
+        var isEmpty: Bool {
+            topChannel == nil && videos.isEmpty && shorts.isEmpty && channels.isEmpty && playlists.isEmpty && shelves.isEmpty
+        }
+    }
+
+    /// `visibleEntries` sorted into sections; hidden Shorts stay out
+    var sections: Sections {
+        var sections = Sections()
+        var seenVideos = Set<String>()
+        var seenShorts = Set<String>()
+        var seenChannels = Set<String>()
+        var seenPlaylists = Set<String>()
+        func addVideo(_ video: YouTubeVideo) {
+            if video.isShort {
+                if seenShorts.insert(video.videoId).inserted { sections.shorts.append(video) }
+            } else if seenVideos.insert(video.videoId).inserted {
+                sections.videos.append(video)
+            }
+        }
+        for (index, entry) in visibleEntries.enumerated() {
+            switch entry.item {
+            case .video(let video):
+                addVideo(video)
+            case .channel(let channel):
+                guard seenChannels.insert(channel.channelId ?? channel.title).inserted else { continue }
+                if index == 0 {
+                    sections.topChannel = channel
+                } else {
+                    sections.channels.append(channel)
+                }
+            case .playlist(let playlist):
+                if seenPlaylists.insert(playlist.playlistId).inserted { sections.playlists.append(playlist) }
+            case .shelf(let shelf):
+                sections.playlists.append(contentsOf: shelf.playlists.filter { seenPlaylists.insert($0.playlistId).inserted })
+                let isShorts = !shelf.videos.isEmpty && shelf.videos.allSatisfy(\.isShort)
+                if isShorts || shelf.title?.isEmpty ?? true {
+                    shelf.videos.forEach(addVideo)
+                } else if !shelf.videos.isEmpty {
+                    sections.shelves.append(shelf)
+                }
+            }
+        }
+        return sections
+    }
+
+    /// The Videos filter's rows: YouTube mixes Shorts in, and they have their own filter
+    var videoEntries: [Entry] {
+        visibleEntries.compactMap { entry in
+            switch entry.item {
+            case .video(let video):
+                return video.isShort ? nil : entry
+            case .shelf(var shelf):
+                shelf.videos.removeAll(where: \.isShort)
+                return shelf.videos.isEmpty && shelf.playlists.isEmpty ? nil : Entry(id: entry.id, item: .shelf(shelf))
+            case .channel, .playlist:
+                return entry
+            }
+        }
+    }
+
     /// Every Short found so far, for the Shorts grid, without blocked ones
     var visibleShorts: [YouTubeVideo] {
         let filter = ContentFilter.shared
@@ -77,6 +148,10 @@ final class YouTubeSearchModel {
     var hasSearched: Bool { activeQuery != nil }
 
     private var continuation: String?
+    /// The client the results came from; their next page has to come from it too
+    private var resultsClient: InnerTubeClient?
+    /// Signed out, so searches made while history is paused stay off the account
+    private static let guestClient = InnerTubeClient(config: .youtube)
     /// False after "Search instead for", so filters and refresh keep the
     /// query as typed. A new search turns it back on.
     private var correctsSpelling = true
@@ -90,7 +165,7 @@ final class YouTubeSearchModel {
     func search(_ query: String, correctsSpelling: Bool = true, using session: YouTubeAccountSession) async {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        if TopiSettings.shared.saveSearchHistory {
+        if TopiSettings.shared.keepsSearchHistory {
             recents.add(query)
         }
         self.correctsSpelling = correctsSpelling
@@ -123,8 +198,15 @@ final class YouTubeSearchModel {
 
         var options = options
         options.correctsSpelling = correctsSpelling
+        let client = searchClient(using: session)
+        resultsClient = client
         do {
-            let response = try await session.client.search(query: query, params: options.params, client: .web)
+            let response = try await client.search(
+                query: query,
+                params: options.params,
+                client: .web,
+                locale: client === session.client ? nil : TopiSettings.shared.youtubeLocale
+            )
             guard current == generation else { return }
             let page = YouTubeFeedParser.searchResults(in: response)
             entries = []
@@ -170,8 +252,14 @@ final class YouTubeSearchModel {
         defer { isLoadingMore = false }
         let current = generation
 
+        let client = resultsClient ?? session.client
         do {
-            let response = try await session.client.search(query: query, continuation: token, client: .web)
+            let response = try await client.search(
+                query: query,
+                continuation: token,
+                client: .web,
+                locale: client === session.client ? nil : TopiSettings.shared.youtubeLocale
+            )
             // A new search may have replaced the results while this loaded.
             guard current == generation, continuation == token else { return }
             let page = YouTubeFeedParser.searchResults(in: response)
@@ -206,6 +294,10 @@ final class YouTubeSearchModel {
     }
 
     // MARK: - Helpers
+
+    private func searchClient(using session: YouTubeAccountSession) -> InnerTubeClient {
+        TopiSettings.shared.isHistoryPaused && session.isSignedIn ? Self.guestClient : session.client
+    }
 
     /// Adds a page of items, skipping videos, channels and playlists already
     /// shown. Shelves are always new.

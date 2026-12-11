@@ -61,10 +61,105 @@ struct SearchChannelRow: View {
     }
 
     private var detailLine: String? {
-        let parts = [channel.handle.map { "@" + $0 }, channel.subscriberCountText, channel.videoCountText]
+        channel.searchDetailLine
+    }
+}
+
+extension YouTubeChannel {
+    /// "@handle • 1.2M subscribers • 300 videos", whatever YouTube gave
+    var searchDetailLine: String? {
+        let parts = [handle.map { "@" + $0 }, subscriberCountText, videoCountText]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+
+    var route: ChannelRoute? {
+        channelId.map { ChannelRoute(channelId: $0, title: title, avatarURL: thumbnailURL) }
+    }
+}
+
+/// The channel searched for, first in the results: Trop's artist card, for a channel
+struct SearchTopChannelCard: View {
+    let channel: YouTubeChannel
+
+    var body: some View {
+        if let route = channel.route {
+            NavigationLink(value: route) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 14) {
+            CachedImage(url: channel.thumbnailURL.flatMap(URL.init(string:))) {
+                Circle().fill(TopiTheme.chip)
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(channel.title)
+                    .font(.system(size: 20, weight: .bold))
+                    .lineLimit(1)
+                if let line = channel.searchDetailLine {
+                    Text(line)
+                        .font(.system(size: 13))
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(TopiTheme.textSecondary)
+        }
+        .padding(14)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .topiGlassCard(cornerRadius: 20, interactive: true)
+        .padding(.horizontal, TopiTheme.pagePadding)
+    }
+}
+
+/// A channel in the sideways Channels row: picture over name, like Trop's artists
+struct SearchChannelTile: View {
+    let channel: YouTubeChannel
+    private let size: CGFloat = 96
+
+    var body: some View {
+        if let route = channel.route {
+            NavigationLink(value: route) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 6) {
+            CachedImage(url: channel.thumbnailURL.flatMap(URL.init(string:))) {
+                Circle().fill(TopiTheme.chip)
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .topiPointerLift(cornerRadius: size / 2)
+
+            Text(channel.title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            if let subscribers = channel.subscriberCountText, !subscribers.isEmpty {
+                Text(subscribers)
+                    .font(.system(size: 11))
+                    .foregroundStyle(TopiTheme.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: size + 12)
+        .contentShape(Rectangle())
     }
 }
 

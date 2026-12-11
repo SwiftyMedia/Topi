@@ -8,25 +8,34 @@
 import SwiftUI
 import SwiftyTube
 
-/// Result-type chips plus a Filters menu for upload date, duration and sort.
+/// Result-type chips: All, then each kind of result; Shorts only while they're shown
 struct SearchFilterBar: View {
     let options: YouTubeSearchOptions
     let onChange: (YouTubeSearchOptions) -> Void
 
     var body: some View {
         TopiChipRow(verticalPadding: 8) {
-            filtersMenu
-            chip("All", selected: options.type == nil) { set(\.type, nil) }
+            chip("All", selected: options.type == nil) { onChange(options.setting(\.type, to: nil)) }
             ForEach(YouTubeSearchModel.visibleResultTypes, id: \.self) { type in
-                chip(type.title, selected: options.type == type) { set(\.type, type) }
+                chip(type.title, selected: options.type == type) { onChange(options.setting(\.type, to: type)) }
             }
         }
         .background(TopiTheme.background)
     }
 
-    // MARK: - Filters menu
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.topiChip(selected: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
 
-    private var filtersMenu: some View {
+/// Upload date, duration and sort, beside the search field like Trop's sort button; red while any is set
+struct SearchFiltersButton: View {
+    let options: YouTubeSearchOptions
+    let onChange: (YouTubeSearchOptions) -> Void
+
+    var body: some View {
         Menu {
             if allowsUploadDate {
                 Picker("Upload date", selection: binding(\.uploadDate)) {
@@ -64,17 +73,13 @@ struct SearchFilterBar: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "slider.horizontal.3")
-                if activeExtras > 0 {
-                    Text("\(activeExtras)")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-            }
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(activeExtras > 0 ? Color.white : TopiTheme.accent)
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(activeExtras > 0 ? Color.white : Color.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .glassEffect(.regular.tint(activeExtras > 0 ? TopiTheme.accent : nil).interactive(), in: .circle)
         }
-        .buttonStyle(.topiChip(selected: activeExtras > 0))
         .accessibilityLabel("Filters")
         .accessibilityValue(activeExtras > 0 ? "\(activeExtras) on" : "Off")
     }
@@ -92,22 +97,16 @@ struct SearchFilterBar: View {
         [options.uploadDate != nil, options.duration != nil, options.sort != .relevance].filter { $0 }.count
     }
 
-    // MARK: - Helpers
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.topiChip(selected: selected))
-            .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func set<Value>(_ keyPath: WritableKeyPath<YouTubeSearchOptions, Value>, _ value: Value) {
-        var new = options
-        new[keyPath: keyPath] = value
-        onChange(new)
-    }
-
     private func binding<Value>(_ keyPath: WritableKeyPath<YouTubeSearchOptions, Value>) -> Binding<Value> {
-        Binding(get: { options[keyPath: keyPath] }, set: { set(keyPath, $0) })
+        Binding(get: { options[keyPath: keyPath] }, set: { onChange(options.setting(keyPath, to: $0)) })
+    }
+}
+
+private extension YouTubeSearchOptions {
+    func setting<Value>(_ keyPath: WritableKeyPath<Self, Value>, to value: Value) -> Self {
+        var new = self
+        new[keyPath: keyPath] = value
+        return new
     }
 }
 

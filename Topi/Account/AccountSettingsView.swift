@@ -45,7 +45,12 @@ struct AccountSettingsView: View {
                 }
 
                 Section {
-                    SettingsLink("Privacy", systemImage: "hand.raised.fill", color: .indigo) {
+                    SettingsLink(
+                        "Privacy",
+                        systemImage: "hand.raised.fill",
+                        color: .indigo,
+                        value: settings.isHistoryPaused ? "Paused" : nil
+                    ) {
                         PrivacySettingsPage()
                     }
                     SettingsLink("Storage", systemImage: "internaldrive.fill", color: .gray) {

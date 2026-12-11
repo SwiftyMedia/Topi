@@ -538,7 +538,8 @@ final class TopiPlayerManager {
     }
 
     private func saveCurrentProgress() {
-        guard let video = currentVideo, !video.isLive else { return }
+        // No resume positions while history is paused
+        guard let video = currentVideo, !video.isLive, !TopiSettings.shared.isHistoryPaused else { return }
         let position = player.positionSeconds
         guard position.isFinite, position > 3 else { return }
 
@@ -1045,7 +1046,7 @@ extension TopiPlayerManager {
     /// The WEB `/player` response (fetched for captions) has the stats URLs
     /// YouTube records; the reporter decides when to ping.
     fileprivate func startWatchTimeReporting(for videoId: String, playerJSON: [String: Any]) {
-        guard let session, session.isSignedIn, TopiSettings.shared.sendWatchActivity,
+        guard let session, session.isSignedIn, TopiSettings.shared.reportsWatchActivity,
               currentVideo?.videoId == videoId, watchTimeReporter?.videoId != videoId,
               let reporter = YouTubeWatchTimeReporter(
                   client: session.client,
@@ -1057,6 +1058,12 @@ extension TopiPlayerManager {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
+                // Paused mid-video: stop here, without a last ping
+                if TopiSettings.shared.isHistoryPaused {
+                    self.watchTimeReporter = nil
+                    self.watchTimeTask = nil
+                    return
+                }
                 guard let position = self.playbackPosition else { continue }
                 let isPlaying: Bool
                 switch self.player.state {

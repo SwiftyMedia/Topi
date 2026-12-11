@@ -67,7 +67,19 @@ struct ShortsRoute: Hashable {
 @Observable
 final class AppRouter {
     /// Starts on the tab picked in Settings
-    var selectedTab: AppTab = TopiSettings.shared.startTab
+    var selectedTab: AppTab = TopiSettings.shared.startTab {
+        didSet {
+            if oldValue != selectedTab, oldValue != .search { previousTab = oldValue }
+        }
+    }
+    /// The last tab before Search, where swiping back out of Search goes
+    private(set) var previousTab: AppTab = .home
+
+    /// Search has no close button: swiping back from its edge returns to the tab you came from
+    func leaveSearch() {
+        let hidden = previousTab == .shorts && TopiSettings.shared.hideShorts
+        selectedTab = hidden || previousTab == .search ? .home : previousTab
+    }
     private var paths: [AppTab: NavigationPath] = [:]
 
     /// The channel page now on screen, if any. Pages report themselves on

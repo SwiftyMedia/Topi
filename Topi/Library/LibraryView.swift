@@ -150,9 +150,17 @@ struct LibraryView: View {
         HStack(spacing: 14) {
             AvatarView(urlString: session.account?.thumbnailUrl, size: 48)
 
-            Text(session.isSignedIn ? (session.account?.name ?? "YouTube") : "Guest")
-                .font(.headline)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.isSignedIn ? (session.account?.name ?? "YouTube") : "Guest")
+                    .font(.headline)
+                    .lineLimit(1)
+                if TopiSettings.shared.isHistoryPaused {
+                    Label("History paused", systemImage: "eye.slash")
+                        .font(.caption)
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
 
             Spacer(minLength: 8)
 

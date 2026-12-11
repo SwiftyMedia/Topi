@@ -770,7 +770,7 @@ extension YouTubeAccountSession {
     // MARK: - Watch History
 
     func recordWatch(_ video: YouTubeVideo) {
-        guard TopiSettings.shared.saveWatchHistory else { return }
+        guard TopiSettings.shared.keepsWatchHistory else { return }
         var video = video
         // A recommendation's feedback token means nothing in history.
         video.notInterested = nil

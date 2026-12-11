@@ -57,13 +57,15 @@ struct ContentView: View {
                 TabIcon(title: "Library", systemImage: "books.vertical")
             }
 
-            // Search sits apart at the trailing end, where the thumb rests.
-            Tab(value: AppTab.search, role: .search) {
+            // A plain tab, not `role: .search`, which splits it into its own circle; one bar, as in Trop
+            Tab(value: AppTab.search) {
                 NavigationStack(path: router.path(for: .search)) {
                     YouTubeSearchView()
                         .appDestinations()
                 }
                 .environment(\.appTab, .search)
+            } label: {
+                TabIcon(title: "Search", systemImage: "magnifyingglass")
             }
         }
         // Over Shorts the bar's glass flips light or dark with each video; only a colour reads on both
