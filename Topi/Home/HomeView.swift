@@ -1,5 +1,5 @@
 //
-//  YouTubeLoginView.swift
+//  HomeView.swift
 //  Topi
 //
 //  Created by 686udjie on 28/11/2026.
@@ -8,11 +8,11 @@
 import SwiftUI
 import SwiftyTube
 
-struct YouTubeLoginView: View {
+struct HomeView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @Environment(AppRouter.self) private var router
-    @State private var model = YouTubeLoginModel()
+    @State private var model = HomeModel()
 
     @State private var filter: HomeFilter = .all
 

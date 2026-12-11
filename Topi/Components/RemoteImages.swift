@@ -94,3 +94,23 @@ struct CachedImage<Placeholder: View>: View {
         .onDisappear(.lowerPriority)
     }
 }
+
+/// A web image that fades in over a quiet placeholder.
+struct RemoteImage: View {
+    let url: URL?
+    var placeholderSymbol: String?
+
+    var body: some View {
+        CachedImage(url: url) {
+            Rectangle()
+                .fill(TopiTheme.surface)
+                .overlay {
+                    if let placeholderSymbol {
+                        Image(systemName: placeholderSymbol)
+                            .font(.title3)
+                            .foregroundStyle(TopiTheme.textTertiary)
+                    }
+                }
+        }
+    }
+}

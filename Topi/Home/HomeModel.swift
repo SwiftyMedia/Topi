@@ -1,5 +1,5 @@
 //
-//  YouTubeLoginModel.swift
+//  HomeModel.swift
 //  Topi
 //
 //  Created by 686udjie on 28/11/2026.
@@ -12,7 +12,7 @@ import SwiftyTube
 
 @MainActor
 @Observable
-final class YouTubeLoginModel {
+final class HomeModel {
     private(set) var recommendations: [YouTubeVideo] = []
     private(set) var isLoadingRecommendations = false
     private(set) var isLoadingMoreRecommendations = false

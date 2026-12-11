@@ -23,8 +23,8 @@ struct ContentView: View {
         TabView(selection: $router.selectedTab) {
             // Icons only: the symbols say enough, and the bar stays slim.
             Tab(value: AppTab.home) {
-                YouTubeLoginView()
-                    .environment(\.appTab, .home)
+                HomeView()
+                    .tabRoot(.home)
             } label: {
                 TabIcon(title: "Home", systemImage: "house")
             }
@@ -32,9 +32,7 @@ struct ContentView: View {
             if !settings.hideShorts {
                 Tab(value: AppTab.shorts) {
                     YouTubeShortsView()
-                        .environment(\.appTab, .shorts)
-                        // The red is for the tab bar only
-                        .tint(.primary)
+                        .tabRoot(.shorts)
                 } label: {
                     TabIcon(title: "Shorts", systemImage: "play.rectangle.on.rectangle")
                 }
@@ -42,7 +40,7 @@ struct ContentView: View {
 
             Tab(value: AppTab.subscriptions) {
                 SubscriptionsView()
-                    .environment(\.appTab, .subscriptions)
+                    .tabRoot(.subscriptions)
             } label: {
                 TabIcon(title: "Subscriptions", systemImage: "rectangle.stack.badge.play")
             }
@@ -52,7 +50,7 @@ struct ContentView: View {
                     LibraryView()
                         .appDestinations()
                 }
-                .environment(\.appTab, .library)
+                .tabRoot(.library)
             } label: {
                 TabIcon(title: "Library", systemImage: "books.vertical")
             }
@@ -63,13 +61,13 @@ struct ContentView: View {
                     YouTubeSearchView()
                         .appDestinations()
                 }
-                .environment(\.appTab, .search)
+                .tabRoot(.search)
             } label: {
                 TabIcon(title: "Search", systemImage: "magnifyingglass")
             }
         }
-        // Over Shorts the bar's glass flips light or dark with each video; only a colour reads on both
-        .tint(router.selectedTab == .shorts ? TopiTheme.accent : .primary)
+        // The selected tab in red, as in Trop; `tabRoot` keeps the pages themselves black and white
+        .tint(TopiTheme.accent)
         // iPad: a top tab bar that opens into a sidebar; iPhone keeps its bottom bar
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.never)
@@ -205,6 +203,14 @@ struct ContentView: View {
         if case .signingIn = session.state {
             session.cancelSignIn()
         }
+    }
+}
+
+private extension View {
+    /// A tab's page: tells it which tab it's in, and undoes the bar's red tint inside it
+    func tabRoot(_ tab: AppTab) -> some View {
+        environment(\.appTab, tab)
+            .tint(.primary)
     }
 }
 
