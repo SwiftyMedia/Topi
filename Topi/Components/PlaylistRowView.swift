@@ -8,8 +8,8 @@
 import SwiftUI
 import SwiftyTube
 
-/// A playlist row that opens the playlist: stacked-card thumbnail with the
-/// video count, then title, channel and count.
+/// A playlist row that opens the playlist, or plays a mix as YouTube does:
+/// stacked-card thumbnail with the video count, then title, channel and count.
 struct PlaylistRowView: View {
     let playlist: YouTubePlaylist
     /// Shows who made the playlist (off on that channel's own page).
@@ -18,40 +18,48 @@ struct PlaylistRowView: View {
     @Environment(TopiPlayerManager.self) private var playerManager
 
     var body: some View {
-        NavigationLink(value: PlaylistRoute(playlistId: playlist.playlistId, title: playlist.title)) {
-            HStack(alignment: .top, spacing: 12) {
-                thumbnail
-                    .frame(width: TopiTheme.rowThumbWidth)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(playlist.title.isEmpty ? "Untitled playlist" : playlist.title)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if showsChannel, let channel = playlist.channelTitle, !channel.isEmpty {
-                        Text(channel)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    if let count = playlist.videoCountText {
-                        Text(count)
-                            .font(.system(size: 12))
-                            .foregroundStyle(TopiTheme.textSecondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if YouTubeFeeds.isMix(playlist.playlistId) {
+                Button { play(shuffled: false) } label: { row }
+            } else {
+                NavigationLink(value: PlaylistRoute(playlistId: playlist.playlistId, title: playlist.title)) { row }
             }
-            .padding(.horizontal, TopiTheme.pagePadding)
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
             Button("Play All", systemImage: "play.fill") { play(shuffled: false) }
             Button("Shuffle", systemImage: "shuffle") { play(shuffled: true) }
         }
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 12) {
+            thumbnail
+                .frame(width: TopiTheme.rowThumbWidth)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(playlist.title.isEmpty ? "Untitled playlist" : playlist.title)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if showsChannel, let channel = playlist.channelTitle, !channel.isEmpty {
+                    Text(channel)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TopiTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                if let count = playlist.videoCountText {
+                    Text(count)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TopiTheme.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, TopiTheme.pagePadding)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     private func play(shuffled: Bool) {

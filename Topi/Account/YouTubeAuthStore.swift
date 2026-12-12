@@ -34,4 +34,6 @@ actor YouTubeAuthStore: AuthStateProvider {
     func sapisid() async -> String? { load()?.sapisid }
     func visitorData() async -> String? { load()?.visitorData }
     func dataSyncId() async -> String? { load()?.dataSyncId }
+    func authUserIndex() async -> Int? { load()?.authUserIndex }
+    func pageId() async -> String? { load()?.pageId }
 }

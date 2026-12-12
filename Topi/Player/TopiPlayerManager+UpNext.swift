@@ -20,13 +20,15 @@ struct PlaybackPlaylist: Equatable {
     /// Loads the rest of a long playlist as playback gets near the end.
     var continuation: String?
     let isShuffled: Bool
+    /// A mix, which `next` keeps extending from its last video
+    var isMix = false
 
     var current: YouTubeVideo? {
         videos.indices.contains(index) ? videos[index] : nil
     }
 
     var hasNext: Bool {
-        index + 1 < videos.count || continuation != nil
+        index + 1 < videos.count || continuation != nil || isMix
     }
 }
 
@@ -163,7 +165,8 @@ extension TopiPlayerManager {
         videos: [YouTubeVideo],
         startAt index: Int = 0,
         continuation: String? = nil,
-        shuffled: Bool = false
+        shuffled: Bool = false,
+        isMix: Bool = false
     ) {
         guard !videos.isEmpty else { return }
         var items = videos
@@ -178,7 +181,8 @@ extension TopiPlayerManager {
             videos: items,
             index: start,
             continuation: continuation,
-            isShuffled: shuffled
+            isShuffled: shuffled,
+            isMix: isMix
         )
         begin(items[start], expand: true)
     }
@@ -188,6 +192,9 @@ extension TopiPlayerManager {
     func playPlaylist(id: String, title: String, shuffled: Bool) async -> Bool {
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         let plainId = id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+        if YouTubeFeeds.isMix(plainId) {
+            return await playMix(id: plainId, title: title, shuffled: shuffled, using: client)
+        }
         do {
             let json = try await client.browse(browseId: YouTubeFeeds.playlistBrowseId(plainId), client: .web)
             let videos = YouTubeFeedParser.videos(in: json).filter { !$0.isShort }
@@ -202,6 +209,27 @@ extension TopiPlayerManager {
             return true
         } catch {
             TopiLog.player.error("Playlist load failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Starts a mix from YouTube's first pick; it keeps growing as it plays
+    private func playMix(id: String, title: String, shuffled: Bool, using client: InnerTubeClient) async -> Bool {
+        do {
+            let json = try await client.next(playlistId: id, client: .web)
+            guard let panel = YouTubePlaylistPanelParser.panel(in: json) else { return false }
+            let videos = panel.videos.filter { !$0.isShort }
+            guard !videos.isEmpty else { return false }
+            playPlaylist(
+                id: id,
+                title: panel.title.isEmpty ? title : panel.title,
+                videos: videos,
+                shuffled: shuffled,
+                isMix: panel.isInfinite
+            )
+            return true
+        } catch {
+            TopiLog.player.error("Mix load failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return false
         }
     }
@@ -223,24 +251,44 @@ extension TopiPlayerManager {
         playlist = nil
     }
 
-    /// Appends the playlist's next page. A shuffled playlist shuffles the
-    /// new videos in after the ones already lined up.
+    /// Appends the playlist's next page, or a mix's next videos. A shuffled
+    /// playlist shuffles the new videos in after the ones already lined up.
     func loadMorePlaylist() async {
-        guard !isLoadingMorePlaylist, let list = playlist, let token = list.continuation else { return }
+        guard !isLoadingMorePlaylist, let list = playlist, list.continuation != nil || list.isMix else { return }
         isLoadingMorePlaylist = true
         defer { isLoadingMorePlaylist = false }
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         do {
-            let json = try await client.browse(continuation: token, client: .web)
-            guard var current = playlist, current.id == list.id, current.continuation == token else { return }
+            let fetched: [YouTubeVideo]
+            var next: String?
+            if list.isMix, let last = list.videos.last {
+                // A mix grows from its last video: `next` lists that one and what follows
+                let mixId = list.id.hasPrefix("VL") ? String(list.id.dropFirst(2)) : list.id
+                let json = try await client.next(
+                    videoId: last.videoId, playlistId: mixId, index: list.videos.count - 1, client: .web
+                )
+                fetched = YouTubePlaylistPanelParser.panel(in: json)?.videos ?? []
+            } else if let token = list.continuation {
+                let json = try await client.browse(continuation: token, client: .web)
+                fetched = YouTubeFeedParser.videos(in: json)
+                let following = YouTubeFeedParser.continuation(in: json)
+                next = following == token ? nil : following
+            } else {
+                return
+            }
+            guard var current = playlist, current.id == list.id, current.videos.count == list.videos.count else { return }
             var seen = Set(current.videos.map(\.videoId))
-            var added = YouTubeFeedParser.videos(in: json).filter { !$0.isShort && seen.insert($0.videoId).inserted }
+            var added = fetched.filter { !$0.isShort && seen.insert($0.videoId).inserted }
             if current.isShuffled {
                 added.shuffle()
             }
             current.videos += added
-            let next = YouTubeFeedParser.continuation(in: json)
-            current.continuation = next == token ? nil : next
+            if current.isMix {
+                // Nothing new means the mix has run out
+                current.isMix = !added.isEmpty
+            } else {
+                current.continuation = next
+            }
             playlist = current
         } catch {
             TopiLog.player.debug("Playlist continuation failed: \(error.localizedDescription, privacy: .public)")
@@ -249,7 +297,7 @@ extension TopiPlayerManager {
 
     /// Loads more of a long playlist a few videos before the end.
     func prefetchPlaylistIfNeeded() {
-        guard let list = playlist, list.continuation != nil, list.index >= list.videos.count - 3 else { return }
+        guard let list = playlist, list.continuation != nil || list.isMix, list.index >= list.videos.count - 3 else { return }
         Task { await loadMorePlaylist() }
     }
 }

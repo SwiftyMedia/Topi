@@ -104,6 +104,7 @@ final class TopiSettings {
         static let rememberAudioOnly = "topi.settings.rememberAudioOnly"
         static let lastAudioOnly = "topi.settings.lastAudioOnly"
         static let steadyVolume = "topi.settings.steadyVolume"
+        static let dubbedAudio = "topi.settings.dubbedAudio"
         static let hideShorts = "topi.settings.hideShorts"
         static let hideLive = "topi.settings.hideLive"
         static let startTab = "topi.settings.startTab"
@@ -181,6 +182,11 @@ final class TopiSettings {
     /// Videos louder than YouTube's target are turned down to it, as on YouTube
     var steadyVolume: Bool {
         didSet { defaults.set(steadyVolume, forKey: Keys.steadyVolume) }
+    }
+
+    /// Plays YouTube's pick of audio, which can be a dub in your language, instead of the original
+    var dubbedAudio: Bool {
+        didSet { defaults.set(dubbedAudio, forKey: Keys.dubbedAudio) }
     }
 
     /// The gain to play a stream of this loudness at, in dB: zero with Steady volume off
@@ -352,6 +358,7 @@ final class TopiSettings {
         rememberAudioOnly = bool(Keys.rememberAudioOnly, default: false)
         lastAudioOnly = bool(Keys.lastAudioOnly, default: false)
         steadyVolume = bool(Keys.steadyVolume, default: true)
+        dubbedAudio = bool(Keys.dubbedAudio, default: false)
 
         captionsOn = bool(Keys.captionsOn, default: false)
         captionLanguage = defaults.string(forKey: Keys.captionLanguage)

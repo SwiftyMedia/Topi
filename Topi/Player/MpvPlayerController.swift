@@ -105,6 +105,9 @@ final class MpvPlayerController {
     private var hasLoadedFile = false
     private var pendingStartPosition: Double?
     private var pendingHLSBitrate: Int?
+    private var pendingLiveStartIndex: Int?
+    /// Whether the last load set FFmpeg options, so the next one clears them
+    private var hasLavfOptions = false
     private var pendingSubtitle: SubtitleRequest?
 
     private struct SubtitleRequest {
@@ -193,7 +196,12 @@ final class MpvPlayerController {
         }
 
         if let pendingTarget {
-            play(target: pendingTarget, startAt: pendingStartPosition, hlsBitrate: pendingHLSBitrate)
+            play(
+                target: pendingTarget,
+                startAt: pendingStartPosition,
+                hlsBitrate: pendingHLSBitrate,
+                liveStartIndex: pendingLiveStartIndex
+            )
         }
         if wantsPaused {
             setProperty("pause", value: "yes")
@@ -219,10 +227,13 @@ final class MpvPlayerController {
 
     /// - Parameter hlsBitrate: For HLS multivariant playlists (live streams), the bandwidth
     ///   of the variant to play; nil lets mpv take the best one.
-    func play(target: String, startAt: Double? = nil, hlsBitrate: Int? = nil) {
+    /// - Parameter liveStartIndex: For live streams, the segment to start from: from the first
+    ///   when zero or more, counted back from the newest when negative; nil starts near the edge.
+    func play(target: String, startAt: Double? = nil, hlsBitrate: Int? = nil, liveStartIndex: Int? = nil) {
         pendingTarget = target
         pendingStartPosition = startAt
         pendingHLSBitrate = hlsBitrate
+        pendingLiveStartIndex = liveStartIndex
         hasLoadedFile = false
         guard let handle else {
             state = standIn?.state ?? .loading
@@ -239,6 +250,21 @@ final class MpvPlayerController {
         // mpv picks the highest variant at or under this rate. +1 so the
         // exact variant still qualifies if the comparison is strict.
         setProperty("hls-bitrate", value: hlsBitrate.map { String($0 + 1) } ?? "max")
+        var lavfOptions: [String] = []
+        // FFmpeg starts a live playlist at this segment (negative counts back from the newest), then follows the edge
+        if let liveStartIndex {
+            lavfOptions.append("live_start_index=\(liveStartIndex)")
+        }
+        // A live segment that fails to download is fetched again rather than skipped
+        if isLive {
+            lavfOptions.append("seg_max_retry=3")
+        }
+        // After a stall, live waits for a few seconds of video so it doesn't stutter
+        setProperty("cache-pause-wait", value: isLive ? "3" : "1")
+        if !lavfOptions.isEmpty || hasLavfOptions {
+            setProperty("demuxer-lavf-o", value: lavfOptions.joined(separator: ","))
+            hasLavfOptions = !lavfOptions.isEmpty
+        }
         let result = "loadfile".withCString { loadfile in
             target.withCString { cURL in
                 "replace".withCString { replace in

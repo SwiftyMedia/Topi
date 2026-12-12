@@ -235,6 +235,12 @@ final class YouTubeAccountSession {
         lastPersistedAuth = nil
         await clearWebCookies()
         await client.updateAuth(.guest)
+        forgetAccountState()
+        state = .signedOut
+    }
+
+    /// What one channel's session knew: likes, subscriptions, bells and hidden videos
+    private func forgetAccountState() {
         likedVideoIds.removeAll()
         dislikedVideoIds.removeAll()
         channelSubscriptions.removeAll()
@@ -243,7 +249,6 @@ final class YouTubeAccountSession {
         playlistMembershipCache.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.subscribedChannelsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.notificationPrefsDefaultsKey)
-        state = .signedOut
     }
 
     // MARK: - Subscriptions
@@ -577,6 +582,9 @@ final class YouTubeAccountSession {
         playlistMembershipCache["\(id)|\(video.videoId)"] = false
     }
 
+    /// Bumped when a playlist is renamed, deleted or saved, so lists of them reload
+    private(set) var playlistsVersion = 0
+
     /// Creates a playlist and returns its id, or nil if the response didn't
     /// carry one.
     func createPlaylist(title: String) async throws -> String? {
@@ -785,5 +793,83 @@ extension YouTubeAccountSession {
     func clearLocalHistory() {
         localHistory.removeAll()
         TopiStore.shared.clearHistory()
+    }
+}
+
+// MARK: - Playlist edits and channels
+
+extension YouTubeAccountSession {
+    /// Renames, describes, reorders or trims one of the user's playlists
+    func editPlaylist(_ playlistId: String, actions: [PlaylistEditAction]) async throws {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        let json = try await client.editPlaylist(
+            playlistId: Self.plainPlaylistId(playlistId),
+            actions: PlaylistEditAction.dictionaries(actions),
+            client: .web
+        )
+        try Self.requireSuccess(json)
+        playlistsVersion += 1
+    }
+
+    func deletePlaylist(_ playlistId: String) async throws {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        _ = try await client.deletePlaylist(playlistId: Self.plainPlaylistId(playlistId), client: .web)
+        playlistsVersion += 1
+    }
+
+    /// Saves someone else's playlist to the library, or takes it out
+    func setPlaylistSaved(_ saved: Bool, playlistId: String) async throws {
+        guard isSignedIn else {
+            requestSignIn()
+            throw CancellationError()
+        }
+        _ = try await client.ratePlaylist(
+            playlistId: Self.plainPlaylistId(playlistId),
+            rating: saved ? "LIKE" : "INDIFFERENT",
+            client: .web
+        )
+        playlistsVersion += 1
+    }
+
+    private static func plainPlaylistId(_ id: String) -> String {
+        id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
+    }
+
+    /// `browse/edit_playlist` answers 200 with a failed status when it refuses an edit
+    private static func requireSuccess(_ json: [String: Any]) throws {
+        guard let status = json["status"] as? String, status != "STATUS_SUCCEEDED" else { return }
+        throw NSError(domain: "Topi.Playlists", code: 2, userInfo: [NSLocalizedDescriptionKey: status])
+    }
+
+    /// The channels this sign-in can act as, from youtube.com's channel switcher
+    func switchableChannels() async throws -> [YouTubeChannelIdentity] {
+        YouTubeAccountsParser.channels(in: try await client.accountsList(client: .web))
+    }
+
+    /// Acts as another channel from now on and remembers it; keeps the current one if YouTube won't take the new
+    func switchChannel(to channel: YouTubeChannelIdentity) async throws {
+        guard isSignedIn else { return }
+        let previous = await client.currentAuth()
+        var auth = previous
+        auth.authUserIndex = channel.authUserIndex == 0 ? nil : channel.authUserIndex
+        auth.pageId = channel.pageId
+        await client.updateAuth(auth)
+        do {
+            try await verifyAccount()
+        } catch {
+            await client.updateAuth(previous)
+            try? await verifyAccount()
+            throw error
+        }
+        forgetAccountState()
+        let current = await client.currentAuth()
+        try? await store.save(current)
+        lastPersistedAuth = current
     }
 }

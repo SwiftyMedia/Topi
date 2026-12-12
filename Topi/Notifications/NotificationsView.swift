@@ -45,9 +45,7 @@ struct NotificationsView: View {
     }
 
     private func markSeen() {
-        let unread = model.items.filter { !$0.isRead }.map(\.id)
-        guard !unread.isEmpty else { return }
-        unreadOnOpen.formUnion(unread)
+        unreadOnOpen.formUnion(model.items.filter { !$0.isRead }.map(\.id))
         model.markAllSeen()
     }
 
@@ -91,7 +89,15 @@ struct NotificationsView: View {
 
     private var list: some View {
         List {
-            ForEach(model.items) { notification in
+            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, notification in
+                // Each heading as on youtube.com, as a row so it scrolls away instead of covering rows
+                if let title = notification.section, index == 0 || model.items[index - 1].section != title {
+                    Text(title)
+                        .font(.headline)
+                        .padding(.top, 8)
+                        .listRowSeparator(.hidden)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Button {
                     open(notification)
                 } label: {
@@ -99,6 +105,13 @@ struct NotificationsView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: TopiTheme.pagePadding))
+                .contextMenu { rowMenu(notification) }
+                .swipeActions(edge: .trailing) {
+                    if notification.hideRequest != nil {
+                        Button("Hide", systemImage: "eye.slash") { hide(notification) }
+                            .tint(.gray)
+                    }
+                }
                 .onAppear {
                     if notification.id == model.items.last?.id, model.canLoadMore {
                         Task { await model.loadMore(session: session) }
@@ -113,6 +126,33 @@ struct NotificationsView: View {
         }
         .listStyle(.plain)
         .refreshable { await model.load(session: session) }
+    }
+
+    /// youtube.com's ⋮ menu for a row: hide it, or turn off what it's from
+    @ViewBuilder
+    private func rowMenu(_ notification: YouTubeNotification) -> some View {
+        if notification.hideRequest != nil {
+            Button("Hide Notification", systemImage: "eye.slash") { hide(notification) }
+        }
+        ForEach(notification.optOuts ?? [], id: \.self) { optOut in
+            Button(optOut.title, systemImage: "bell.slash") {
+                Task {
+                    let done = await model.optOut(optOut, session: session)
+                    ToastCenter.shared.show(
+                        done ? "Turned off" : "Notifications couldn’t be turned off",
+                        systemImage: done ? "bell.slash" : nil
+                    )
+                }
+            }
+        }
+    }
+
+    private func hide(_ notification: YouTubeNotification) {
+        Task {
+            if await !model.hide(notification, session: session) {
+                ToastCenter.shared.show("The notification couldn’t be hidden")
+            }
+        }
     }
 
     private func open(_ notification: YouTubeNotification) {

@@ -27,6 +27,9 @@ struct PlayerSettingsMenu<Top: View, Bottom: View>: View {
 
             Section {
                 PlayerQualityMenu(onInteraction: onInteraction)
+                if playerManager.audioTracks.count > 1 {
+                    PlayerAudioTrackMenu(onInteraction: onInteraction)
+                }
                 if playerManager.currentVideo?.isLive != true {
                     PlayerSpeedMenu(onInteraction: onInteraction)
                 }
@@ -179,6 +182,44 @@ struct PlayerQualityMenu: View {
         } label: {
             Label("Quality", systemImage: "slider.horizontal.3")
             Text(settings.videoQuality.rawValue)
+        }
+    }
+}
+
+/// The video's audio languages with the playing one ticked; a change reloads the stream where it is
+struct PlayerAudioTrackMenu: View {
+    @Environment(TopiPlayerManager.self) private var playerManager
+    var onInteraction: () -> Void = {}
+
+    var body: some View {
+        Menu {
+            Picker("Audio Track", selection: Binding(
+                get: { playerManager.currentAudioTrack?.id },
+                set: { id in
+                    guard let track = playerManager.audioTracks.first(where: { $0.id == id }) else { return }
+                    playerManager.selectAudioTrack(track)
+                    onInteraction()
+                }
+            )) {
+                ForEach(playerManager.audioTracks) { track in
+                    Text(Self.title(for: track)).tag(Optional(track.id))
+                }
+            }
+        } label: {
+            Label("Audio Track", systemImage: "waveform")
+            Text(playerManager.currentAudioTrack.map(Self.title(for:)) ?? "Original")
+        }
+    }
+
+    /// YouTube's own label, else the language's name with what kind of track it is
+    static func title(for track: AudioTrack) -> String {
+        if let name = track.displayName, !name.isEmpty { return name }
+        let language = Locale.current.localizedString(forIdentifier: track.languageCode) ?? track.languageCode
+        switch track.kind {
+        case .original: return "\(language) (original)"
+        case .autoDubbed: return "\(language) (auto-dubbed)"
+        case .descriptive: return "\(language) (audio description)"
+        default: return language
         }
     }
 }

@@ -149,6 +149,29 @@ extension TopiPlayerManager {
         }
     }
 
+    /// The track to ask for: the one picked for this video, else the Dubbed Audio setting
+    var audioTrackPreference: AudioTrackPreference {
+        if let id = selectedAudioTrackId { return .track(id) }
+        return TopiSettings.shared.dubbedAudio ? .youtubeDefault : .original
+    }
+
+    /// The track that preference plays, matching how the stream was picked
+    var currentAudioTrack: AudioTrack? {
+        let original = audioTracks.first(where: \.isOriginal) ?? audioTracks.first
+        switch audioTrackPreference {
+        case .track(let id): return audioTracks.first { $0.id == id } ?? original
+        case .youtubeDefault: return audioTracks.first { $0.audioIsDefault == true } ?? original
+        default: return original
+        }
+    }
+
+    /// Plays another language from where the video is
+    func selectAudioTrack(_ track: AudioTrack) {
+        guard track.id != currentAudioTrack?.id else { return }
+        selectedAudioTrackId = track.id
+        reloadStreamAtCurrentPosition()
+    }
+
     func applyPlaybackSpeed() {
         player.setSpeed(playbackSpeed)
         updateNowPlaying()

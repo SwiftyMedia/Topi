@@ -19,6 +19,14 @@ struct AccountSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let account = session.account {
+                    Section {
+                        SettingsLink("Channel", systemImage: "person.2.fill", color: .gray, value: account.name) {
+                            ChannelSwitcherPage()
+                        }
+                    }
+                }
+
                 Section {
                     SettingsLink("Playback", systemImage: "play.rectangle.fill", color: .red) {
                         PlaybackSettingsPage()

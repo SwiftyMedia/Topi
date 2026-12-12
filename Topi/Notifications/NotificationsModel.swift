@@ -36,6 +36,8 @@ final class NotificationsModel {
     @ObservationIgnored private var knownIds: Set<String> = []
     /// The first check only records what's there, so nothing old alerts
     @ObservationIgnored private var hasChecked = false
+    /// YouTube's new count when that first check found them; ids can't say which, so the badge adds it until opened
+    private var pendingUnseen = 0
     @ObservationIgnored private var isChecking = false
     /// Whose inbox this is, so another account starts afresh
     @ObservationIgnored private var accountId: String?
@@ -43,7 +45,7 @@ final class NotificationsModel {
     @ObservationIgnored private var pendingClicks: [String] = []
 
     /// What the bell's badge shows
-    var unreadCount: Int { items.count { !$0.isRead } }
+    var unreadCount: Int { items.count { !$0.isRead } + pendingUnseen }
     var canLoadMore: Bool { continuation != nil && !isLoadingMore }
 
     private init() {
@@ -78,12 +80,11 @@ final class NotificationsModel {
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
-        if hasChecked {
-            guard let json = try? await client.unseenNotificationCount(client: .web),
-                  let unseen = YouTubeNotificationsParser.unseenCount(in: json), unseen > 0 else { return }
-        }
+        let json = try? await client.unseenNotificationCount(client: .web)
+        let unseen = json.flatMap { YouTubeNotificationsParser.unseenCount(in: $0) }
+        if hasChecked, (unseen ?? 0) == 0 { return }
         do {
-            try await fetch(client: client, alerting: hasChecked)
+            try await fetch(client: client, alerting: hasChecked, unseen: unseen)
         } catch {
             TopiLog.notifications.error("Checking for notifications failed: \(error.localizedDescription)")
         }
@@ -101,11 +102,16 @@ final class NotificationsModel {
         }
     }
 
-    private func fetch(client: InnerTubeClient, alerting: Bool) async throws {
+    private func fetch(client: InnerTubeClient, alerting: Bool, unseen: Int? = nil) async throws {
         let json = try await client.notificationMenu(client: .web)
         let page = YouTubeNotificationsParser.page(in: json)
         let unreadOnYouTube = page.items.count { !$0.isRead }
         TopiLog.notifications.info("Inbox has \(page.items.count) notifications, \(unreadOnYouTube) unread on YouTube")
+        if !hasChecked {
+            // YouTube leaves most unread, so the first look counts as seen and the badge shows its new count instead
+            readIds.formUnion(page.items.map(\.id))
+            pendingUnseen = unseen ?? 0
+        }
         items = markingRead(page.items)
         continuation = page.continuation
         status = .ready
@@ -138,7 +144,8 @@ final class NotificationsModel {
     /// Marks all of them read, as opening the inbox does
     func markAllSeen() {
         let unread = items.filter { !$0.isRead }.map(\.id)
-        guard !unread.isEmpty else { return }
+        guard !unread.isEmpty || pendingUnseen > 0 else { return }
+        pendingUnseen = 0
         markReadLocally(unread)
     }
 
@@ -173,6 +180,36 @@ final class NotificationsModel {
         }
     }
 
+    // MARK: - Row menu
+
+    /// "Hide this notification": gone here at once, put back if YouTube refuses
+    func hide(_ notification: YouTubeNotification, session: YouTubeAccountSession) async -> Bool {
+        guard let request = notification.hideRequest,
+              let index = items.firstIndex(where: { $0.id == notification.id }) else { return false }
+        items.remove(at: index)
+        save()
+        do {
+            _ = try await session.client.recordNotificationClick(request, client: .web)
+            return true
+        } catch {
+            TopiLog.notifications.error("Couldn't hide a notification: \(error.localizedDescription)")
+            items.insert(notification, at: min(index, items.count))
+            save()
+            return false
+        }
+    }
+
+    /// "Turn off all from …"; the notification stays, as on youtube.com
+    func optOut(_ optOut: YouTubeNotification.OptOut, session: YouTubeAccountSession) async -> Bool {
+        do {
+            _ = try await session.client.optOutOfNotifications(optOut, client: .web)
+            return true
+        } catch {
+            TopiLog.notifications.error("Couldn't turn notifications off: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Opens a tapped system notification
     func openFromAlert(_ notification: YouTubeNotification) {
         markOpened(notification, session: YouTubeAccountSession.shared)
@@ -202,7 +239,13 @@ final class NotificationsModel {
         var knownIds: Set<String>
         /// nil in files saved before accounts were told apart
         var accountId: String?
+        var pendingUnseen: Int?
+        /// `inboxVersion` when saved; nil before the browse inbox
+        var version: Int?
     }
+
+    /// 2: the `FEnotifications_inbox` browse page, which lists far more than get_notification_menu did
+    private static let inboxVersion = 2
 
     /// Ids kept beyond what's listed; older ones drop off
     private static let keptIds = 500
@@ -219,7 +262,9 @@ final class NotificationsModel {
             readIds = saved.readIds
             knownIds = saved.knownIds
             accountId = saved.accountId
-            hasChecked = true
+            pendingUnseen = saved.pendingUnseen ?? 0
+            // An inbox saved from the older endpoint misses most; the next check records instead of alerting
+            hasChecked = saved.version == Self.inboxVersion
             status = items.isEmpty ? .idle : .ready
         } catch {
             TopiLog.notifications.error("Saved notifications couldn't be read: \(error.localizedDescription)")
@@ -232,7 +277,14 @@ final class NotificationsModel {
         if readIds.count > Self.keptIds { readIds = readIds.intersection(listed) }
         do {
             try FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
-            let saved = Saved(items: items, readIds: readIds, knownIds: knownIds, accountId: accountId)
+            let saved = Saved(
+                items: items,
+                readIds: readIds,
+                knownIds: knownIds,
+                accountId: accountId,
+                pendingUnseen: pendingUnseen,
+                version: Self.inboxVersion
+            )
             try JSONEncoder().encode(saved).write(
                 to: Self.fileURL,
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
@@ -246,6 +298,7 @@ final class NotificationsModel {
     func reset() {
         accountId = nil
         pendingClicks = []
+        pendingUnseen = 0
         guard hasChecked || !items.isEmpty else { return }
         items = []
         readIds = []

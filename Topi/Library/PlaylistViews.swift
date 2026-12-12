@@ -66,6 +66,9 @@ struct PlaylistsView: View {
             }
             await load()
         }
+        .onChange(of: session.playlistsVersion) {
+            Task { await load() }
+        }
     }
 
     private var grid: some View {
@@ -203,13 +206,18 @@ struct PlaylistVideosView: View {
 
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
+    @Environment(\.dismiss) private var dismiss
     @State private var model = PlaylistModel()
+    @State private var textEdit: PlaylistTextEdit?
+    @State private var editedText = ""
+    @State private var isEditingVideos = false
+    @State private var isConfirmingDelete = false
 
     var body: some View {
         Group {
             if session.isSignedIn, !model.videos.isEmpty {
                 PlaylistPage(
-                    title: title,
+                    title: displayTitle,
                     systemImage: systemImage,
                     videos: model.videos,
                     totalCount: model.totalCount,
@@ -222,14 +230,130 @@ struct PlaylistVideosView: View {
             } else {
                 emptyState
                     .background(TopiTheme.background.ignoresSafeArea())
-                    .navigationTitle(title)
+                    .navigationTitle(displayTitle)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if session.isSignedIn, model.hasLoaded {
+                ToolbarItem(placement: .topBarTrailing) { actions }
+            }
+        }
+        .alert(textEdit?.title ?? "", isPresented: Binding(
+            get: { textEdit != nil },
+            set: { if !$0 { textEdit = nil } }
+        )) {
+            TextField(textEdit?.placeholder ?? "", text: $editedText)
+            Button("Save") { saveTextEdit() }
+                .disabled(textEdit == .name && editedText.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete “\(displayTitle)”?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button("Delete Playlist", role: .destructive) { deletePlaylist() }
+        } message: {
+            Text("This can’t be undone.")
+        }
+        .sheet(isPresented: $isEditingVideos) {
+            PlaylistVideosEditor(model: model)
+        }
         .task(id: session.state) {
             guard session.isSignedIn else { return }
             await model.load(playlistId: playlistId, using: session)
         }
+    }
+
+    /// Your own playlist's edit menu, or Save on someone else's
+    @ViewBuilder
+    private var actions: some View {
+        let isLikedVideos = Self.isPlaylist(playlistId, YouTubeFeeds.likedVideosPlaylistId)
+        let isWatchLater = Self.isPlaylist(playlistId, YouTubeFeeds.watchLaterPlaylistId)
+        if model.access.isEditable, !isLikedVideos {
+            Menu {
+                if !isWatchLater {
+                    Button("Rename", systemImage: "pencil") { beginTextEdit(.name) }
+                    Button("Edit Description", systemImage: "text.alignleft") { beginTextEdit(.description) }
+                    Picker(selection: Binding(
+                        get: { model.access.privacy },
+                        set: { privacy in
+                            guard let privacy else { return }
+                            Task { await report(model.setPrivacy(privacy, using: session), failure: "Privacy couldn’t be changed") }
+                        }
+                    )) {
+                        ForEach(YouTubePlaylistPrivacy.allCases, id: \.self) { privacy in
+                            Label(privacy.title, systemImage: Self.icon(for: privacy)).tag(Optional(privacy))
+                        }
+                    } label: {
+                        Label("Privacy", systemImage: "lock")
+                        Text(model.access.privacy?.title ?? "")
+                    }
+                    .pickerStyle(.menu)
+                }
+                Button("Edit Videos", systemImage: "arrow.up.arrow.down") { isEditingVideos = true }
+                if !isWatchLater {
+                    Divider()
+                    Button("Delete Playlist", systemImage: "trash", role: .destructive) { isConfirmingDelete = true }
+                }
+            } label: {
+                Label("Edit Playlist", systemImage: "ellipsis")
+            }
+        } else if let isSaved = model.access.isSaved {
+            Button {
+                Task {
+                    await report(
+                        model.setSaved(!isSaved, using: session),
+                        failure: isSaved ? "Couldn’t remove from your library" : "Couldn’t save to your library"
+                    )
+                }
+            } label: {
+                Label(isSaved ? "Remove from Library" : "Save to Library", systemImage: isSaved ? "text.badge.checkmark" : "text.badge.plus")
+            }
+            .contentTransition(.symbolEffect(.replace))
+        }
+    }
+
+    private static func isPlaylist(_ id: String, _ system: String) -> Bool {
+        id == system || id == "VL" + system
+    }
+
+    private static func icon(for privacy: YouTubePlaylistPrivacy) -> String {
+        switch privacy {
+        case .public: "globe"
+        case .unlisted: "link"
+        case .private: "lock"
+        }
+    }
+
+    private func beginTextEdit(_ edit: PlaylistTextEdit) {
+        editedText = edit == .name ? displayTitle : model.access.description ?? ""
+        textEdit = edit
+    }
+
+    private func saveTextEdit() {
+        guard let edit = textEdit else { return }
+        let text = editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            switch edit {
+            case .name:
+                await report(model.rename(to: text, using: session), failure: "The playlist couldn’t be renamed")
+            case .description:
+                await report(model.setDescription(text, using: session), failure: "The description couldn’t be saved")
+            }
+        }
+    }
+
+    private func deletePlaylist() {
+        Task {
+            if await model.delete(using: session) {
+                ToastCenter.shared.show("Playlist deleted", systemImage: "trash")
+                dismiss()
+            } else {
+                ToastCenter.shared.show("The playlist couldn’t be deleted")
+            }
+        }
+    }
+
+    private func report(_ succeeded: Bool, failure: String) {
+        if !succeeded { ToastCenter.shared.show(failure) }
     }
 
     @ViewBuilder
@@ -263,10 +387,16 @@ struct PlaylistVideosView: View {
         }
     }
 
+    /// A new name or a mix's own title, else the route's
+    private var displayTitle: String {
+        model.title ?? title
+    }
+
     private var systemImage: String {
         switch playlistId {
         case YouTubeFeeds.watchLaterPlaylistId, "VL" + YouTubeFeeds.watchLaterPlaylistId: "clock"
         case YouTubeFeeds.likedVideosPlaylistId, "VL" + YouTubeFeeds.likedVideosPlaylistId: "hand.thumbsup"
+        case _ where YouTubeFeeds.isMix(playlistId): "infinity"
         default: "list.bullet"
         }
     }
@@ -275,11 +405,12 @@ struct PlaylistVideosView: View {
     private func play(from index: Int, shuffled: Bool = false) {
         playerManager.playPlaylist(
             id: playlistId,
-            title: title,
+            title: displayTitle,
             videos: model.videos,
             startAt: index,
             continuation: model.continuation,
-            shuffled: shuffled
+            shuffled: shuffled,
+            isMix: model.isMix
         )
     }
 }
@@ -299,6 +430,15 @@ final class PlaylistModel {
     /// The next page, handed to the player so playback can go past it.
     private(set) var continuation: String?
     private var loadedPlaylistId: String?
+    /// A mix, which the player keeps extending once it plays
+    private(set) var isMix = false
+    /// A mix's own title or a new name, over the route's
+    private(set) var title: String?
+    /// Whether the viewer can edit it, or save it to their library
+    private(set) var access = YouTubePlaylistAccess()
+    /// Each loaded video's entry id, which reordering and removing name
+    private(set) var setVideoIds: [String: String] = [:]
+    private var playlistId: String?
 
     func load(playlistId: String, using session: YouTubeAccountSession, refresh: Bool = false) async {
         // A refresh keeps the current list on screen until the new one arrives.
@@ -312,6 +452,11 @@ final class PlaylistModel {
         do {
             var id = playlistId
             if id.hasPrefix("VL") { id = String(id.dropFirst(2)) }
+            if YouTubeFeeds.isMix(id) {
+                try await loadMix(id: id, using: session)
+                loadedPlaylistId = playlistId
+                return
+            }
             let json = try await session.client.browse(
                 browseId: YouTubeFeeds.playlistBrowseId(id),
                 client: .web
@@ -320,12 +465,122 @@ final class PlaylistModel {
             videos = YouTubeFeedParser.videos(in: json).filter { !$0.isShort }
             continuation = YouTubeFeedParser.continuation(in: json)
             totalCount = YouTubeFeedParser.playlistVideoCount(in: json)
+            access = YouTubeFeedParser.playlistAccess(in: json)
+            setVideoIds = YouTubeFeedParser.setVideoIds(in: json)
+            self.playlistId = id
             loadedPlaylistId = playlistId
             hasLoaded = true
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             errorMessage = "The playlist couldn’t be loaded."
             TopiLog.library.error("Playlist load failed for \(playlistId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// A mix's first videos, from the watch page's panel since `browse` won't list it
+    private func loadMix(id: String, using session: YouTubeAccountSession) async throws {
+        let json = try await session.client.next(playlistId: id, client: .web)
+        if Task.isCancelled { return }
+        let panel = YouTubePlaylistPanelParser.panel(in: json)
+        videos = panel?.videos.filter { !$0.isShort } ?? []
+        title = panel?.title
+        isMix = panel?.isInfinite ?? false
+        continuation = nil
+        totalCount = nil
+        hasLoaded = true
+    }
+
+    // MARK: Editing
+
+    func rename(to name: String, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId, !name.isEmpty else { return false }
+        let before = title
+        title = name
+        return await apply([.renamePlaylist(name: name)], to: id, using: session) { self.title = before }
+    }
+
+    func setDescription(_ text: String, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId else { return false }
+        let before = access.description
+        access.description = text.isEmpty ? nil : text
+        return await apply([.setDescription(text)], to: id, using: session) { self.access.description = before }
+    }
+
+    func setPrivacy(_ privacy: YouTubePlaylistPrivacy, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId, privacy != access.privacy else { return true }
+        let before = access.privacy
+        access.privacy = privacy
+        return await apply([.setPrivacy(privacy)], to: id, using: session) { self.access.privacy = before }
+    }
+
+    /// Moves videos as the editor's list did; YouTube places each after the one now above it
+    func move(fromOffsets source: IndexSet, toOffset destination: Int, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId, let first = source.first, source.count == 1 else { return false }
+        let before = videos
+        videos.move(fromOffsets: source, toOffset: destination)
+        let moved = before[first]
+        guard let index = videos.firstIndex(where: { $0.videoId == moved.videoId }),
+              let setVideoId = setVideoIds[moved.videoId] else {
+            videos = before
+            return false
+        }
+        let predecessor = index > 0 ? setVideoIds[videos[index - 1].videoId] : nil
+        let action = PlaylistEditAction.moveVideoAfter(setVideoId: setVideoId, predecessorSetVideoId: predecessor)
+        return await apply([action], to: id, using: session) { self.videos = before }
+    }
+
+    func remove(atOffsets offsets: IndexSet, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId else { return false }
+        let before = videos
+        let entries = offsets.compactMap { setVideoIds[videos[$0].videoId] }
+        guard entries.count == offsets.count else { return false }
+        videos.remove(atOffsets: offsets)
+        totalCount = totalCount.map { max($0 - offsets.count, 0) }
+        return await apply(entries.map { .removeVideo(setVideoId: $0) }, to: id, using: session) {
+            self.videos = before
+            self.totalCount = self.totalCount.map { $0 + offsets.count }
+        }
+    }
+
+    func delete(using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId else { return false }
+        do {
+            try await session.deletePlaylist(id)
+            return true
+        } catch {
+            TopiLog.library.error("Playlist delete failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    func setSaved(_ saved: Bool, using session: YouTubeAccountSession) async -> Bool {
+        guard let id = playlistId else { return false }
+        let before = access.isSaved
+        access.isSaved = saved
+        do {
+            try await session.setPlaylistSaved(saved, playlistId: id)
+            return true
+        } catch {
+            access.isSaved = before
+            TopiLog.library.error("Playlist save failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Sends an edit already shown on screen; undoes it there if YouTube refuses
+    private func apply(
+        _ actions: [PlaylistEditAction],
+        to id: String,
+        using session: YouTubeAccountSession,
+        undo: () -> Void
+    ) async -> Bool {
+        do {
+            try await session.editPlaylist(id, actions: actions)
+            return true
+        } catch {
+            undo()
+            TopiLog.library.error("Playlist edit failed: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -339,6 +594,7 @@ final class PlaylistModel {
             let newVideos = YouTubeFeedParser.videos(in: json).filter { !$0.isShort }
             let existing = Set(videos.map(\.videoId))
             videos.append(contentsOf: newVideos.filter { !existing.contains($0.videoId) })
+            setVideoIds.merge(YouTubeFeedParser.setVideoIds(in: json)) { current, _ in current }
             let next = YouTubeFeedParser.continuation(in: json)
             continuation = (next != token) ? next : nil
         } catch {

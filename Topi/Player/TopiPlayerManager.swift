@@ -37,6 +37,15 @@ final class TopiPlayerManager {
     private(set) var streamTarget: String?
     private(set) var captionTracks: [YouTubeCaptionTrack] = []
     var selectedCaptionTrack: YouTubeCaptionTrack?
+    /// A live stream's rewind window and where playback sits in it; nil when it can't be rewound
+    var liveRewind: LiveRewind?
+    /// What mpv plays for the live stream, so rewinding reloads the same variant
+    var liveSource: LiveSource?
+    @ObservationIgnored var liveAnchorTask: Task<Void, Never>?
+    /// The video's audio languages when it has more than one, original first
+    private(set) var audioTracks: [AudioTrack] = []
+    /// The track picked in the player for this video; nil follows the Dubbed Audio setting
+    var selectedAudioTrackId: String?
     private(set) var chapters: [YouTubeChapter] = []
     /// Frames the seek bar previews while scrubbing
     private(set) var storyboard: YouTubeStoryboard?
@@ -264,6 +273,10 @@ final class TopiPlayerManager {
         commentsContinuation = nil
         captionTracks = []
         selectedCaptionTrack = nil
+        audioTracks = []
+        selectedAudioTrackId = nil
+        liveRewind = nil
+        stopLiveSource()
         chapters = []
         storyboard = nil
         videoDetails = nil
@@ -303,6 +316,10 @@ final class TopiPlayerManager {
         relatedVideos = []
         captionTracks = []
         selectedCaptionTrack = nil
+        audioTracks = []
+        selectedAudioTrackId = nil
+        liveRewind = nil
+        stopLiveSource()
         chapters = []
         storyboard = nil
         videoDetails = nil
@@ -402,21 +419,32 @@ final class TopiPlayerManager {
                     videoId: video.videoId,
                     using: client,
                     quality: quality,
-                    audioOnly: isAudioOnly && !video.isLive
+                    audioOnly: isAudioOnly && !video.isLive,
+                    audioTrack: audioTrackPreference
                 )
                 if Task.isCancelled { return }
                 if resolved.isLive {
                     markCurrentVideoLive(video.videoId)
                 }
+                let live = resolved.isLive
+                    ? await prepareLiveSource(for: resolved.target, bitrate: resolved.hlsBitrate)
+                    : nil
+                if Task.isCancelled { return }
                 streamTarget = resolved.target
                 streamLoudnessDb = resolved.loudnessDb
                 applySteadyVolume()
                 player.isLive = resolved.isLive
                 player.play(
-                    target: resolved.target,
+                    target: live?.target ?? resolved.target,
                     startAt: resolved.isLive ? nil : resumePosition,
-                    hlsBitrate: resolved.hlsBitrate
+                    hlsBitrate: resolved.hlsBitrate,
+                    // The proxy's playlist starts where playback should
+                    liveStartIndex: live?.window != nil ? 0 : nil
                 )
+                if let live {
+                    liveSource = live
+                    beginLiveRewind(live)
+                }
                 player.setSpeed(playbackSpeed)
                 // A quality change loads a new stream: bring its captions along.
                 if let track = selectedCaptionTrack {
@@ -536,6 +564,7 @@ final class TopiPlayerManager {
             let playerJSON = try await client.player(videoId: videoId, client: .web)
             if Task.isCancelled { return }
             captionTracks = YouTubeWatchParser.captionTracks(in: playerJSON)
+            audioTracks = FormatSelector.audioTracks(inPlayer: playerJSON)
             storyboard = YouTubeWatchParser.storyboard(in: playerJSON)
             if TopiSettings.shared.captionsOn, selectedCaptionTrack == nil,
                let track = Self.preferredCaptionTrack(in: captionTracks) {

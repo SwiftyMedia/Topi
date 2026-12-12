@@ -30,6 +30,7 @@ enum YouTubeStreamTarget {
         quality: VideoQuality,
         chain: [FallbackClient]? = nil,
         audioOnly: Bool = false,
+        audioTrack: AudioTrackPreference = .original,
         resolvedFormatHandler: (@Sendable (ResolvedFormatInfo) async -> Void)? = nil
     ) async throws -> ResolvedStreamTarget {
         var request = StreamResolveRequest(
@@ -40,6 +41,7 @@ enum YouTubeStreamTarget {
         )
         request.options.videoQuality = quality
         request.options.preferVideo = true
+        request.options.audioTrack = audioTrack
         // Checks a client's URLs once per 10 minutes; a stream mpv can't open is reported and resolved again
         request.policy.trustRecentlyValidatedClients = true
 

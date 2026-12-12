@@ -231,7 +231,9 @@ struct PlayerTimeline<Accessory: View>: View {
     @Environment(TopiPlayerManager.self) private var playerManager
 
     var body: some View {
-        if video.isLive {
+        if video.isLive, let rewind = playerManager.liveRewind {
+            LiveSeekBar(rewind: rewind, onInteraction: onInteraction) { accessory }
+        } else if video.isLive {
             HStack(spacing: 8) {
                 LiveBadge()
                 Spacer(minLength: 8)

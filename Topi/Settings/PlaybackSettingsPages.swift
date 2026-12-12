@@ -60,6 +60,15 @@ struct PlaybackSettingsPage: View {
             }
 
             Section {
+                Toggle("Dubbed Audio", isOn: $settings.dubbedAudio)
+            } footer: {
+                Text(
+                    "Plays a dub in your language when a video has one, instead of its original audio. "
+                        + "You can switch tracks from the player's settings."
+                )
+            }
+
+            Section {
                 Toggle("Remember Audio Only", isOn: $settings.rememberAudioOnly)
             } footer: {
                 Text("Keeps audio only on for the next video, and the next time you open Topi, once you've turned it on in the player.")
