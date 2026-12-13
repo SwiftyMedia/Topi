@@ -81,6 +81,15 @@ final class MpvPlayerController {
     /// Surfaces that want the video, oldest first; the newest shows it
     @ObservationIgnored private var videoHosts: [WeakView] = []
 
+    /// The simulator's software-decoded frames take no burned-in subtitles, so they go on a layer there
+    private static let compositeSubtitles: String = {
+        #if targetEnvironment(simulator)
+        "no"
+        #else
+        "yes"
+        #endif
+    }()
+
     /// VideoToolbox hands frames straight to the layer; the simulator has no hardware decoder
     private static let hardwareDecoding: String = {
         #if targetEnvironment(simulator)
@@ -176,7 +185,7 @@ final class MpvPlayerController {
         _ = mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerPointer)
         setOption("vo", value: "avfoundation")
         // Subtitles burned into the frames for picture in picture; this mode never blocks the main thread
-        setOption("avfoundation-composite-osd", value: "yes")
+        setOption("avfoundation-composite-osd", value: Self.compositeSubtitles)
         setOption("hwdec", value: Self.hardwareDecoding)
         setOption("hwdec-codecs", value: "all")
         setOption("hwdec-software-fallback", value: "yes")

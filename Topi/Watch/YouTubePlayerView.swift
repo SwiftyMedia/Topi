@@ -16,7 +16,6 @@ struct PersistentYouTubePlayerView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(AppRouter.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var settings = TopiSettings.shared
     @State private var showControls = true
     @State private var showVideoDetails = false
     @State private var showPlaylistPicker = false

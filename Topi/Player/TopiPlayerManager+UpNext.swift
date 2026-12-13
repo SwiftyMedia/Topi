@@ -120,7 +120,6 @@ extension TopiPlayerManager {
     private func playRelated(userInitiated: Bool) {
         guard userInitiated || (TopiSettings.shared.autoplayNext && currentVideo?.isLive != true),
               let next = nextRelatedVideo else { return }
-        TopiLog.player.debug("Playing related next: \(next.videoId, privacy: .public)")
         begin(next, expand: isExpanded)
     }
 
@@ -291,7 +290,7 @@ extension TopiPlayerManager {
             }
             playlist = current
         } catch {
-            TopiLog.player.debug("Playlist continuation failed: \(error.localizedDescription, privacy: .public)")
+            TopiLog.player.error("Playlist continuation failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

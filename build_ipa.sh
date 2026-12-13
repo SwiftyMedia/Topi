@@ -39,6 +39,55 @@ sanitize_framework_binaries() {
 mkdir -p "$BUILD_DIR"
 mkdir -p "$STAGE_DIR"
 
+# FFmpegKit for downloads, built once into build/ffmpeg-kit-xcframeworks (device + simulator)
+FFMPEG_KIT_DIR="$BUILD_DIR/ffmpeg-kit-next"
+FFMPEG_KIT_XCF="$BUILD_DIR/ffmpeg-kit-xcframeworks"
+FFMPEG_KIT_PREBUILT="$FFMPEG_KIT_DIR/prebuilt/bundle-apple-xcframework-ios-12.1"
+# v8.1.x tags are Nix-only (no ios.sh). v9.0.0+ ships the classic ios.sh entrypoint
+FFMPEG_KIT_TAG="${FFMPEG_KIT_TAG:-v9.0.0}"
+
+if [ ! -d "$FFMPEG_KIT_XCF" ]; then
+    if [ ! -d "$FFMPEG_KIT_PREBUILT" ]; then
+        echo "Building ffmpeg-kit-next ($FFMPEG_KIT_TAG)..."
+        if [ ! -d "$FFMPEG_KIT_DIR" ]; then
+            echo "    Cloning ffmpeg-kit-next..."
+            git clone --depth 1 --branch "$FFMPEG_KIT_TAG" \
+                https://github.com/arthenica/ffmpeg-kit-next.git "$FFMPEG_KIT_DIR"
+        fi
+        cd "$FFMPEG_KIT_DIR"
+        if [ ! -f ./ios.sh ]; then
+            echo "    ERROR: ios.sh missing in ffmpeg-kit-next @$FFMPEG_KIT_TAG"
+            echo "    Use a tag that includes the classic build scripts (v9.0.0+), or nix-ios.sh."
+            exit 1
+        fi
+        if ! command -v gsed >/dev/null 2>&1; then
+            echo "    Installing build dependencies..."
+            brew install gnu-sed pkg-config autoconf automake libtool
+        fi
+        # One -x invocation builds device + simulator into a single XCFramework.
+        # Separate ios.sh runs recreate the output directory and drop the earlier
+        # slice, which breaks device IPA linking. Disable unused default arches
+        echo "Building arm64 device + simulator XCFrameworks..."
+        SED=gsed ./ios.sh -x --spm --enable-lib-openssl \
+            --disable-arch-arm64e \
+            --disable-arch-arm64-mac-catalyst \
+            --disable-arch-x86-64 \
+            --disable-arch-x86-64-mac-catalyst \
+            || { echo "    FAILED: ffmpeg-kit XCFramework build"; exit 1; }
+        cd "$WORKING_LOCATION"
+    fi
+    echo "Copying xcframeworks..."
+    cp -R "$FFMPEG_KIT_PREBUILT" "$FFMPEG_KIT_XCF"
+    echo "ffmpeg-kit-next build complete."
+fi
+
+for lib in libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale ffmpegkit; do
+    if [ ! -f "$FFMPEG_KIT_XCF/$lib.xcframework/ios-arm64/$lib.framework/$lib" ]; then
+        echo "ERROR: $lib.xcframework is incomplete; delete $FFMPEG_KIT_XCF and run again"
+        exit 1
+    fi
+done
+
 cd "$BUILD_DIR"
 
 XCODEBUILD_ACTION="${XCODEBUILD_ACTION:-build}"

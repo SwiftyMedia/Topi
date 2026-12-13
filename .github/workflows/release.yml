@@ -15,6 +15,10 @@ concurrency:
   group: topi-release
   cancel-in-progress: false
 
+env:
+  # ffmpeg-kit-next tag build_ipa.sh builds; bump it to rebuild the cached XCFrameworks
+  FFMPEG_KIT_TAG: v9.0.0
+
 jobs:
   release:
     name: Build and publish release
@@ -123,6 +127,12 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Cache ffmpeg-kit XCFrameworks
+        uses: actions/cache@v4
+        with:
+          path: Topi/build/ffmpeg-kit-xcframeworks
+          key: ffmpeg-kit-${{ env.FFMPEG_KIT_TAG }}-arm64+sim-openssl-${{ runner.os }}
+
       - name: Cache DerivedData
         uses: actions/cache@v4
         with:
@@ -137,6 +147,7 @@ jobs:
       - name: Build release IPA
         run: ./build_ipa.sh
         env:
+          FFMPEG_KIT_TAG: ${{ env.FFMPEG_KIT_TAG }}
           CURRENT_PROJECT_VERSION: ${{ github.run_number }}
           MARKETING_VERSION: ${{ steps.version.outputs.version }}
 

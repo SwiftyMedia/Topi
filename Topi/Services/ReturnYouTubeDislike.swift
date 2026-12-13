@@ -18,10 +18,6 @@ enum ReturnYouTubeDislike {
 
     private static var cache: [String: Int] = [:]
 
-    static func cachedDislikes(for videoId: String) -> Int? {
-        cache[videoId]
-    }
-
     static func dislikes(for videoId: String) async -> Int? {
         if let cached = cache[videoId] { return cached }
         var components = URLComponents(string: "https://returnyoutubedislikeapi.com/votes")
@@ -37,7 +33,7 @@ enum ReturnYouTubeDislike {
             return dislikes
         } catch {
             if !Task.isCancelled {
-                TopiLog.player.debug("Dislike count failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                TopiLog.player.error("Dislike count failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
             return nil
         }

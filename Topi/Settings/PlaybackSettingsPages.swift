@@ -103,7 +103,7 @@ struct CaptionsSettingsPage: View {
 
     /// Languages offered first; YouTube has captions in many more, which
     /// the device language covers.
-    private static let languages = [
+    static let languages = [
         "ar", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "hu", "id", "it", "ja",
         "ko", "nl", "no", "pl", "pt", "ro", "ru", "sv", "th", "tr", "uk", "vi", "zh-Hans", "zh-Hant"
     ]
@@ -114,8 +114,8 @@ struct CaptionsSettingsPage: View {
                 Toggle("Show Captions", isOn: $settings.captionsOn)
             } footer: {
                 Text(
-                    "Turns captions on when a video has them in your language. Otherwise the creator's own "
-                        + "captions are shown, if there are any. You can still change them in the player."
+                    "Turns captions on when a video has them in your language, auto-generated ones included. "
+                        + "Otherwise they stay off. You can still change them in the player."
                 )
             }
 
@@ -135,14 +135,14 @@ struct CaptionsSettingsPage: View {
     }
 
     private var deviceLanguage: String {
-        Locale.current.language.languageCode?.identifier ?? "en"
+        TopiSettings.deviceLanguage
     }
 
     private var sortedLanguages: [String] {
         Self.languages.sorted { Self.name(for: $0) < Self.name(for: $1) }
     }
 
-    private static func name(for code: String) -> String {
+    static func name(for code: String) -> String {
         Locale.current.localizedString(forIdentifier: code)?.capitalized(with: .current) ?? code
     }
 }

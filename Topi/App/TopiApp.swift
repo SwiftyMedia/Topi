@@ -7,7 +7,6 @@
 
 import SwiftUI
 import OSLog
-import SwiftyTube
 
 @main
 struct TopiApp: App {
@@ -15,11 +14,8 @@ struct TopiApp: App {
 
     init() {
         TopiImages.configure()
-        // SwiftyTubeLog's os.Logger.debug output is suppressed by default, so
-        // forward every level through print to keep it visible in the console.
-        SwiftyTubeLog.handler = { message, level in
-            print("[SwiftyTube][\(level.rawValue)] \(message)")
-        }
+        TopiFiles.ensureDirectories()
+        TopiLog.wireSwiftyTube()
     }
 
     var body: some Scene {
@@ -40,6 +36,7 @@ final class TopiAppDelegate: NSObject, UIApplicationDelegate {
         // Both must be set before launch finishes
         NotificationAlerts.shared.start()
         NotificationRefresh.register()
+        CastController.configure()
         // Scene apps don't get applicationDidEnterBackground, but this still posts
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,

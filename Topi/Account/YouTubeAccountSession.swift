@@ -141,7 +141,7 @@ final class YouTubeAccountSession {
             // Cookies are present but the account menu answers as a guest:
             // the rotating tokens went stale. Google reissues them through a
             // silent accounts.google.com round trip.
-            TopiLog.auth.notice("Saved YouTube session looks stale; trying a silent token refresh")
+            TopiLog.auth.warning("Saved YouTube session looks stale; trying a silent token refresh")
             if await refreshStaleSession(from: saved) { return }
             // Google didn't accept the session, so it can't be revived.
             // Forget it so the next launch doesn't retry the slow round trip.
@@ -187,7 +187,6 @@ final class YouTubeAccountSession {
             try await verifyAccount()
             try await store.save(refreshed)
             lastPersistedAuth = refreshed
-            TopiLog.auth.notice("Silent YouTube token refresh succeeded")
             return true
         } catch {
             TopiLog.auth.error("Refreshed YouTube session still failed: \(error.localizedDescription, privacy: .public)")
@@ -726,6 +725,7 @@ extension YouTubeAccountSession {
                 _ = try await client.unlike(videoId: videoId, client: .web)
             } else {
                 _ = try await client.like(videoId: videoId, client: .web)
+                TopiDownloads.shared.likedVideo(video)
             }
         } catch {
             if wasLiked {

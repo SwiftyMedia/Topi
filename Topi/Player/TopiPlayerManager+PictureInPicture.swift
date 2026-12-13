@@ -14,9 +14,9 @@ import SwiftyTube
 // MARK: - Picture in picture and AirPlay
 
 extension TopiPlayerManager {
-    /// The video can go into picture in picture: showing, not audio alone, and not on an AirPlay screen
+    /// The video can go into picture in picture: showing, not audio alone, and not on an AirPlay screen or Cast device
     private var isPictureInPictureEligible: Bool {
-        streamTarget != nil && !isAudioOnly && !handoff.isActive && !handoff.isPreparing
+        streamTarget != nil && !isAudioOnly && !handoff.isActive && !handoff.isPreparing && !cast.isActive
     }
 
     /// Leaving the app mid-video opens picture in picture by itself, like YouTube, when the video can go there
@@ -77,7 +77,7 @@ extension TopiPlayerManager {
     /// Audio-only playback stays with mpv.
     private func followAudioRoute() {
         if isAirPlayRouteActive {
-            guard !handoff.isActive, !handoff.isPreparing, !isAudioOnly, streamTarget != nil else { return }
+            guard !handoff.isActive, !handoff.isPreparing, !isAudioOnly, !cast.isActive, streamTarget != nil else { return }
             handoffTask?.cancel()
             handoffTask = Task { [weak self] in
                 _ = await self?.handOff()
@@ -185,8 +185,9 @@ extension TopiPlayerManager {
         }
     }
 
-    /// The player is closing: AVPlayer lets go without mpv picking up.
+    /// The player is closing: AVPlayer and the Cast device let go without mpv picking up
     func endHandoff() {
+        endCasting()
         handoffTask?.cancel()
         handoffTask = nil
         handoff.reset()
@@ -197,7 +198,7 @@ extension TopiPlayerManager {
 
     /// A live stream's player target is already its HLS playlist; anything
     /// else asks a client that has one for every video.
-    private func hlsURL(for video: YouTubeVideo) async -> URL? {
+    func hlsURL(for video: YouTubeVideo) async -> URL? {
         if video.isLive, let target = streamTarget, target.hasPrefix("http") {
             return URL(string: target)
         }

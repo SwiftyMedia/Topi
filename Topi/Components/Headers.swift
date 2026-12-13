@@ -7,36 +7,6 @@
 
 import SwiftUI
 
-/// A section title with an optional trailing action, like "History · See all".
-struct SectionHeader: View {
-    let title: String
-    var subtitle: String?
-    var actionTitle: String?
-    var action: (() -> Void)?
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.topiSection)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.topiMeta)
-                        .foregroundStyle(TopiTheme.textSecondary)
-                }
-            }
-            Spacer(minLength: 8)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(TopiTheme.textSecondary)
-                    .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, TopiTheme.pagePadding)
-    }
-}
-
 /// A tab's name in large bold type at the top left, right under the status
 /// bar, with any buttons (the account picture) on the same row. Tab roots
 /// hide the navigation bar and put this above their content.

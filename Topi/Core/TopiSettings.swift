@@ -49,6 +49,35 @@ enum TopiPlaybackSpeed: Double, CaseIterable, Identifiable {
     }
 }
 
+/// What a download saves on a connection: a video height or the sound alone
+nonisolated enum TopiDownloadQuality: String, CaseIterable, Identifiable {
+    case audio
+    case p360 = "360p"
+    case p480 = "480p"
+    case p720 = "720p"
+    case p1080 = "1080p"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .audio: return "Audio Only"
+        default: return rawValue
+        }
+    }
+
+    /// The video height to ask SwiftyTube for; nil for audio alone
+    var videoQuality: VideoQuality? {
+        switch self {
+        case .audio: return nil
+        case .p360: return .p360
+        case .p480: return .p480
+        case .p720: return .p720
+        case .p1080: return .p1080
+        }
+    }
+}
+
 /// What the Home and Subscriptions feeds do with videos you've finished.
 enum TopiWatchedVideos: String, CaseIterable, Identifiable {
     case show
@@ -120,6 +149,14 @@ final class TopiSettings {
         static let theme = "topi.settings.theme"
         static let hapticsOn = "topi.settings.hapticsOn"
         static let notificationAlerts = "topi.settings.notificationAlerts"
+        static let downloadWifiQuality = "topi.settings.downloadWifiQuality"
+        static let downloadCellularQuality = "topi.settings.downloadCellularQuality"
+        static let downloadWifiOnly = "topi.settings.downloadWifiOnly"
+        static let downloadAudioLanguage = "topi.settings.downloadAudioLanguage"
+        static let downloadCaptions = "topi.settings.downloadCaptions"
+        static let downloadCaptionLanguage = "topi.settings.downloadCaptionLanguage"
+        static let downloadLikedVideos = "topi.settings.downloadLikedVideos"
+        static let deleteWatchedDownloads = "topi.settings.deleteWatchedDownloads"
     }
 
     /// Double-tap and lock screen skips, in seconds.
@@ -154,6 +191,50 @@ final class TopiSettings {
 
     var playbackSpeed: Double {
         didSet { defaults.set(playbackSpeed, forKey: Keys.playbackSpeed) }
+    }
+
+    // MARK: Downloads
+
+    /// What downloads save on Wi‑Fi (and any connection that isn't metered)
+    var downloadWifiQuality: TopiDownloadQuality {
+        didSet { defaults.set(downloadWifiQuality.rawValue, forKey: Keys.downloadWifiQuality) }
+    }
+
+    /// What downloads save on mobile data and personal hotspots
+    var downloadCellularQuality: TopiDownloadQuality {
+        didSet { defaults.set(downloadCellularQuality.rawValue, forKey: Keys.downloadCellularQuality) }
+    }
+
+    var downloadWifiOnly: Bool {
+        didSet { defaults.set(downloadWifiOnly, forKey: Keys.downloadWifiOnly) }
+    }
+
+    /// The dub downloads ask for, as a language code; nil keeps the original audio
+    var downloadAudioLanguage: String? {
+        didSet { defaults.set(downloadAudioLanguage, forKey: Keys.downloadAudioLanguage) }
+    }
+
+    /// Downloads save captions, in Topi and inside the file
+    var downloadCaptions: Bool {
+        didSet { defaults.set(downloadCaptions, forKey: Keys.downloadCaptions) }
+    }
+
+    /// The language downloaded captions are picked in; nil follows the Captions setting
+    var downloadCaptionLanguage: String? {
+        didSet { defaults.set(downloadCaptionLanguage, forKey: Keys.downloadCaptionLanguage) }
+    }
+
+    var effectiveDownloadCaptionLanguage: String {
+        downloadCaptionLanguage ?? effectiveCaptionLanguage
+    }
+
+    var downloadLikedVideos: Bool {
+        didSet { defaults.set(downloadLikedVideos, forKey: Keys.downloadLikedVideos) }
+    }
+
+    /// A download goes once you've watched it and moved on
+    var deleteWatchedDownloads: Bool {
+        didSet { defaults.set(deleteWatchedDownloads, forKey: Keys.deleteWatchedDownloads) }
     }
 
     var autoplayNext: Bool {
@@ -208,7 +289,17 @@ final class TopiSettings {
 
     /// `captionLanguage`, or the device's language.
     var effectiveCaptionLanguage: String {
-        captionLanguage ?? Locale.current.language.languageCode?.identifier ?? "en"
+        captionLanguage ?? Self.deviceLanguage
+    }
+
+    /// The device's language, with its script when it isn't the usual one ("zh-Hant" on a Traditional Chinese device)
+    static var deviceLanguage: String {
+        let language = Locale.current.language
+        guard let code = language.languageCode?.identifier else { return "en" }
+        let script = Locale.Language(identifier: language.maximalIdentifier).script
+        let usual = Locale.Language(identifier: Locale.Language(identifier: code).maximalIdentifier).script
+        guard let script, script != usual else { return code }
+        return "\(code)-\(script.identifier)"
     }
 
     // MARK: Feed
@@ -397,6 +488,18 @@ final class TopiSettings {
         theme = defaults.string(forKey: Keys.theme).flatMap(AppearanceTheme.init(rawValue:)) ?? .system
         hapticsOn = bool(Keys.hapticsOn, default: true)
         notificationAlerts = bool(Keys.notificationAlerts, default: true)
+
+        downloadWifiQuality = defaults.string(forKey: Keys.downloadWifiQuality)
+            .flatMap(TopiDownloadQuality.init(rawValue:)) ?? .p720
+        let storedCellular = defaults.string(forKey: Keys.downloadCellularQuality)
+        downloadCellularQuality = storedCellular.flatMap(TopiDownloadQuality.init(rawValue:)) ?? .p360
+        // Wi‑Fi Only used to be a Mobile Data choice
+        downloadWifiOnly = bool(Keys.downloadWifiOnly, default: storedCellular == "waitForWiFi")
+        downloadAudioLanguage = defaults.string(forKey: Keys.downloadAudioLanguage)
+        downloadCaptions = bool(Keys.downloadCaptions, default: false)
+        downloadCaptionLanguage = defaults.string(forKey: Keys.downloadCaptionLanguage)
+        downloadLikedVideos = bool(Keys.downloadLikedVideos, default: false)
+        deleteWatchedDownloads = bool(Keys.deleteWatchedDownloads, default: false)
     }
 }
 

@@ -47,7 +47,7 @@ enum NotificationRefresh {
             try BGTaskScheduler.shared.submit(request)
         } catch {
             // Fails in the simulator and when Background App Refresh is off
-            TopiLog.notifications.notice("Scheduling \(taskIdentifier) failed: \(error.localizedDescription)")
+            TopiLog.notifications.warning("Scheduling \(taskIdentifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

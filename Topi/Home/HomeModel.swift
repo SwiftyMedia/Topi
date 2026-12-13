@@ -39,10 +39,7 @@ final class HomeModel {
     ]
 
     func refreshHome(using session: YouTubeAccountSession) async {
-        guard !isLoadingRecommendations else {
-            TopiLog.home.debug("Skipping refresh because another home request is already running")
-            return
-        }
+        guard !isLoadingRecommendations else { return }
         isLoadingRecommendations = true
         recommendationError = nil
         defer { isLoadingRecommendations = false }
@@ -160,7 +157,6 @@ final class HomeModel {
         isGuestFeed = true
         homeContinuation = nil
         guestContinuations = batches.compactMap(\.continuation)
-        TopiLog.home.debug("Guest feed: \(feed.count) videos from \(seeds.count) watched and \(Self.guestTopics.count) topics")
     }
 
     /// The next page of related videos for one of the watched videos, in

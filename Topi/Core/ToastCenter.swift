@@ -42,6 +42,7 @@ private struct ToastHost: ViewModifier {
     let bottomPadding: CGFloat
 
     @State private var center = ToastCenter.shared
+    @State private var downloads = TopiDownloads.shared
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -66,8 +67,24 @@ private struct ToastHost: ViewModifier {
                     center.dismiss(toast)
                 }
                 .onTapGesture { center.dismiss(toast) }
+            } else if let toast = downloads.toast {
+                // A download's progress shows under any short message, and comes back after it
+                DownloadProgressToast(toast: toast)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, bottomPadding)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: toast.state) {
+                        guard toast.state != .active else { return }
+                        // 100% stays a moment, then goes
+                        try? await Task.sleep(for: .seconds(toast.state == .finished ? 1.2 : 4))
+                        withAnimation(.easeOut(duration: 0.25)) { downloads.dismissToast(toast.id) }
+                    }
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.25)) { downloads.dismissToast(toast.id) }
+                    }
             }
         }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: downloads.toast?.id)
     }
 }
 

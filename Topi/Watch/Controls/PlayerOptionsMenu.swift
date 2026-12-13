@@ -212,7 +212,7 @@ struct PlayerAudioTrackMenu: View {
     }
 
     /// YouTube's own label, else the language's name with what kind of track it is
-    static func title(for track: AudioTrack) -> String {
+    nonisolated static func title(for track: AudioTrack) -> String {
         if let name = track.displayName, !name.isEmpty { return name }
         let language = Locale.current.localizedString(forIdentifier: track.languageCode) ?? track.languageCode
         switch track.kind {

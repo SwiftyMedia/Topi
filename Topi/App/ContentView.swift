@@ -109,6 +109,7 @@ struct ContentView: View {
         .task {
             applyTheme(settings.theme)
             playerManager.attach(session: session)
+            TopiDownloads.shared.attach(session: session)
             await session.client.updateLocale(settings.youtubeLocale)
             await session.loadSavedSessionIfNeeded()
         }
@@ -147,6 +148,7 @@ struct ContentView: View {
             } else if wasInBackground {
                 // iOS usually returns through inactive, so the old phase can't tell
                 wasInBackground = false
+                TopiDownloads.shared.becameActive()
                 Task { await notifications.refresh(session: session) }
             }
         }

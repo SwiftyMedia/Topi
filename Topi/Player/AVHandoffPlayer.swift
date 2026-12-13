@@ -6,7 +6,6 @@
 //
 
 import AVFoundation
-import AVKit
 import Observation
 import OSLog
 import SwiftUI
@@ -248,28 +247,16 @@ struct HandoffVideoView: UIViewRepresentable {
     }
 }
 
-/// The system AirPlay button, which lists screens first.
-struct AirPlayRoutePicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.prioritizesVideoDevices = true
-        picker.tintColor = .white
-        picker.activeTintColor = .systemBlue
-        return picker
-    }
-
-    func updateUIView(_ picker: AVRoutePickerView, context: Context) {}
-}
-
-/// Stands in for the video while it plays in picture in picture or on an
-/// AirPlay screen.
+/// Stands in for the video while it plays in picture in picture, on an AirPlay screen or on a Cast device
 struct HandoffPlaceholder: View {
     let handoff: AVHandoffPlayer
 
     @Environment(TopiPlayerManager.self) private var playerManager
 
     var body: some View {
-        if playerManager.player.pictureInPicture.isActive {
+        if CastController.shared.isActive {
+            placeholder("tv", CastController.shared.deviceName.map { "Playing on \($0)" } ?? "Playing on Google Cast")
+        } else if playerManager.player.pictureInPicture.isActive {
             placeholder("pip", "Playing in picture in picture")
         } else if handoff.isExternalPlaybackActive {
             placeholder("airplayvideo", handoff.externalDeviceName.map { "Playing on \($0)" } ?? "Playing on AirPlay")

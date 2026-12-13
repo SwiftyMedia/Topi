@@ -11,10 +11,56 @@
 		1406177330BACB4E00D2948E /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 1406176230BACAC100D2948E /* MPVKit-GPL */; };
 		14061783310CA00000D2948E /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = 14061781310CA00000D2948E /* Nuke */; };
 		14061784310CA00000D2948E /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 14061782310CA00000D2948E /* NukeUI */; };
+		14061793310CB00000D2948E /* GoogleCastDynamic in Frameworks */ = {isa = PBXBuildFile; productRef = 14061792310CB00000D2948E /* GoogleCastDynamic */; };
+		1406A101310CC00000D2948E /* libavcodec.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A001310CC00000D2948E /* libavcodec.xcframework */; };
+		1406A201310CC00000D2948E /* libavcodec.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A001310CC00000D2948E /* libavcodec.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A102310CC00000D2948E /* libavdevice.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A002310CC00000D2948E /* libavdevice.xcframework */; };
+		1406A202310CC00000D2948E /* libavdevice.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A002310CC00000D2948E /* libavdevice.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A103310CC00000D2948E /* libavfilter.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A003310CC00000D2948E /* libavfilter.xcframework */; };
+		1406A203310CC00000D2948E /* libavfilter.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A003310CC00000D2948E /* libavfilter.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A104310CC00000D2948E /* libavformat.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A004310CC00000D2948E /* libavformat.xcframework */; };
+		1406A204310CC00000D2948E /* libavformat.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A004310CC00000D2948E /* libavformat.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A105310CC00000D2948E /* libavutil.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A005310CC00000D2948E /* libavutil.xcframework */; };
+		1406A205310CC00000D2948E /* libavutil.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A005310CC00000D2948E /* libavutil.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A106310CC00000D2948E /* libswresample.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A006310CC00000D2948E /* libswresample.xcframework */; };
+		1406A206310CC00000D2948E /* libswresample.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A006310CC00000D2948E /* libswresample.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A107310CC00000D2948E /* libswscale.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A007310CC00000D2948E /* libswscale.xcframework */; };
+		1406A207310CC00000D2948E /* libswscale.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A007310CC00000D2948E /* libswscale.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		1406A108310CC00000D2948E /* ffmpegkit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A008310CC00000D2948E /* ffmpegkit.xcframework */; };
+		1406A208310CC00000D2948E /* ffmpegkit.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 1406A008310CC00000D2948E /* ffmpegkit.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1406A300310CC00000D2948E /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				1406A201310CC00000D2948E /* libavcodec.xcframework in Embed Frameworks */,
+				1406A202310CC00000D2948E /* libavdevice.xcframework in Embed Frameworks */,
+				1406A203310CC00000D2948E /* libavfilter.xcframework in Embed Frameworks */,
+				1406A204310CC00000D2948E /* libavformat.xcframework in Embed Frameworks */,
+				1406A205310CC00000D2948E /* libavutil.xcframework in Embed Frameworks */,
+				1406A206310CC00000D2948E /* libswresample.xcframework in Embed Frameworks */,
+				1406A207310CC00000D2948E /* libswscale.xcframework in Embed Frameworks */,
+				1406A208310CC00000D2948E /* ffmpegkit.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		1406174E30BACAC100D2948E /* Topi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Topi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1406A001310CC00000D2948E /* libavcodec.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libavcodec.xcframework; path = "build/ffmpeg-kit-xcframeworks/libavcodec.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A002310CC00000D2948E /* libavdevice.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libavdevice.xcframework; path = "build/ffmpeg-kit-xcframeworks/libavdevice.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A003310CC00000D2948E /* libavfilter.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libavfilter.xcframework; path = "build/ffmpeg-kit-xcframeworks/libavfilter.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A004310CC00000D2948E /* libavformat.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libavformat.xcframework; path = "build/ffmpeg-kit-xcframeworks/libavformat.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A005310CC00000D2948E /* libavutil.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libavutil.xcframework; path = "build/ffmpeg-kit-xcframeworks/libavutil.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A006310CC00000D2948E /* libswresample.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libswresample.xcframework; path = "build/ffmpeg-kit-xcframeworks/libswresample.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A007310CC00000D2948E /* libswscale.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = libswscale.xcframework; path = "build/ffmpeg-kit-xcframeworks/libswscale.xcframework"; sourceTree = SOURCE_ROOT; };
+		1406A008310CC00000D2948E /* ffmpegkit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ffmpegkit.xcframework; path = "build/ffmpeg-kit-xcframeworks/ffmpegkit.xcframework"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -34,16 +80,41 @@
 				1406177230BACB4E00D2948E /* SwiftyTube in Frameworks */,
 				14061783310CA00000D2948E /* Nuke in Frameworks */,
 				14061784310CA00000D2948E /* NukeUI in Frameworks */,
+				14061793310CB00000D2948E /* GoogleCastDynamic in Frameworks */,
+				1406A101310CC00000D2948E /* libavcodec.xcframework in Frameworks */,
+				1406A102310CC00000D2948E /* libavdevice.xcframework in Frameworks */,
+				1406A103310CC00000D2948E /* libavfilter.xcframework in Frameworks */,
+				1406A104310CC00000D2948E /* libavformat.xcframework in Frameworks */,
+				1406A105310CC00000D2948E /* libavutil.xcframework in Frameworks */,
+				1406A106310CC00000D2948E /* libswresample.xcframework in Frameworks */,
+				1406A107310CC00000D2948E /* libswscale.xcframework in Frameworks */,
+				1406A108310CC00000D2948E /* ffmpegkit.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1406A000310CC00000D2948E /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				1406A001310CC00000D2948E /* libavcodec.xcframework */,
+				1406A002310CC00000D2948E /* libavdevice.xcframework */,
+				1406A003310CC00000D2948E /* libavfilter.xcframework */,
+				1406A004310CC00000D2948E /* libavformat.xcframework */,
+				1406A005310CC00000D2948E /* libavutil.xcframework */,
+				1406A006310CC00000D2948E /* libswresample.xcframework */,
+				1406A007310CC00000D2948E /* libswscale.xcframework */,
+				1406A008310CC00000D2948E /* ffmpegkit.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		1406174530BACAC100D2948E = {
 			isa = PBXGroup;
 			children = (
 				1406175030BACAC100D2948E /* Topi */,
+				1406A000310CC00000D2948E /* Frameworks */,
 				1406174F30BACAC100D2948E /* Products */,
 			);
 			sourceTree = "<group>";
@@ -65,6 +136,7 @@
 			buildPhases = (
 				1406174A30BACAC100D2948E /* Sources */,
 				1406174B30BACAC100D2948E /* Frameworks */,
+				1406A300310CC00000D2948E /* Embed Frameworks */,
 				1406174C30BACAC100D2948E /* Resources */,
 			);
 			buildRules = (
@@ -80,6 +152,7 @@
 				1406176130BACAC100D2948E /* SwiftyTube */,
 				14061781310CA00000D2948E /* Nuke */,
 				14061782310CA00000D2948E /* NukeUI */,
+				14061792310CB00000D2948E /* GoogleCastDynamic */,
 			);
 			productName = Topi;
 			productReference = 1406174E30BACAC100D2948E /* Topi.app */;
@@ -113,6 +186,7 @@
 				1406176330BACAC100D2948E /* XCRemoteSwiftPackageReference "MPVKit" */,
 				1406176030BACAC100D2948E /* XCRemoteSwiftPackageReference "SwiftyTube" */,
 				14061780310CA00000D2948E /* XCRemoteSwiftPackageReference "Nuke" */,
+				14061791310CB00000D2948E /* XCRemoteSwiftPackageReference "google-cast-ios-sdk" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 1406174F30BACAC100D2948E /* Products */;
@@ -381,6 +455,14 @@
 				version = 0.1.5;
 			};
 		};
+		14061791310CB00000D2948E /* XCRemoteSwiftPackageReference "google-cast-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/googlecast/google-cast-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.8.6;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -403,6 +485,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 14061780310CA00000D2948E /* XCRemoteSwiftPackageReference "Nuke" */;
 			productName = NukeUI;
+		};
+		14061792310CB00000D2948E /* GoogleCastDynamic */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 14061791310CB00000D2948E /* XCRemoteSwiftPackageReference "google-cast-ios-sdk" */;
+			productName = GoogleCastDynamic;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

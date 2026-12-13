@@ -13,12 +13,14 @@ enum LibraryRoute: Hashable {
     case history
     case likes
     case playlists
+    case downloads
 }
 
 struct LibraryView: View {
     @Environment(YouTubeAccountSession.self) private var session
     @Environment(TopiPlayerManager.self) private var playerManager
     @State private var model = LibraryModel()
+    @State private var downloads = TopiDownloads.shared
     @State private var loadedForState: YouTubeAccountSession.State?
     @State private var isConfirmingSignOut = false
     @State private var isSigningOut = false
@@ -55,6 +57,8 @@ struct LibraryView: View {
                 LikesListView(model: model)
             case .playlists:
                 PlaylistsView()
+            case .downloads:
+                DownloadsView()
             }
         }
         .task(id: session.state) {
@@ -95,6 +99,20 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, TopiTheme.pagePadding)
+
+                // Saved videos, which play without a connection; there once anything is downloaded
+                if !downloads.items.isEmpty {
+                    let pending = downloads.pendingItems.count
+                    carousel(
+                        title: "Downloads",
+                        videos: downloads.finishedItems.prefix(15).map(downloads.displayVideo(for:)),
+                        route: .downloads,
+                        emptyMessage: pending == 1 ? "1 video downloading." : "\(pending) videos downloading."
+                    ) { video in
+                        // The saved thumbnail stays out of the watch history
+                        playerManager.playNow(downloads.playableFile(for: video.videoId)?.video ?? video)
+                    }
+                }
 
                 carousel(
                     title: "History",

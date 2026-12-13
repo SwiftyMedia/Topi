@@ -30,7 +30,6 @@ final class NotificationAlerts: NSObject, UNUserNotificationCenterDelegate {
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         guard status == .notDetermined else { return }
         let granted = await requestAuthorization()
-        TopiLog.notifications.info("Notification permission \(granted ? "allowed" : "declined")")
         // As the Notifications setting does, so background checks stop too
         if !granted { TopiSettings.shared.notificationAlerts = false }
     }

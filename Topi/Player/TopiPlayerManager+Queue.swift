@@ -69,7 +69,7 @@ extension TopiPlayerManager {
             do {
                 page = try await client.moreRelatedVideos(continuation: token, client: .web)
             } catch {
-                TopiLog.player.debug("More related videos failed: \(error.localizedDescription, privacy: .public)")
+                TopiLog.player.error("More related videos failed: \(error.localizedDescription, privacy: .public)")
                 return
             }
             // The viewer moved on to another video meanwhile.
@@ -79,7 +79,6 @@ extension TopiPlayerManager {
             let added = page.videos.filter { !$0.isShort && seen.insert($0.videoId).inserted }
             relatedVideos += added
             relatedContinuation = page.continuation == token ? nil : page.continuation
-            TopiLog.player.debug("Related videos: \(added.count) more, next page: \(self.relatedContinuation != nil)")
             guard added.isEmpty, let next = relatedContinuation else { return }
             token = next
         }

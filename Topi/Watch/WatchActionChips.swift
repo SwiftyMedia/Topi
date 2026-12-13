@@ -9,7 +9,7 @@ import SwiftUI
 import SwiftyTube
 
 /// The row of actions under the watch page's channel: like / dislike,
-/// share, a one-tap Watch later toggle and save to a playlist. It scrolls
+/// download, share, a one-tap Watch later toggle and save to a playlist. It scrolls
 /// sideways when it doesn't fit. (The title above opens the details.)
 struct WatchActionChips: View {
     let video: YouTubeVideo
@@ -19,6 +19,10 @@ struct WatchActionChips: View {
     var body: some View {
         TopiChipRow(verticalPadding: 4) {
             LikeDislikePill(video: video, likeCountText: likeCountText)
+
+            if !video.isLive {
+                DownloadChip(video: video)
+            }
 
             ShareChip(video: video)
 
@@ -240,6 +244,12 @@ struct ShareMenuItems: View {
             ShareLink(item: url) {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
+            if let file = downloadedFile {
+                // The saved video itself, to AirDrop, save to Photos or open in another app
+                ShareLink(item: file, preview: SharePreview(video.title)) {
+                    Label("Share with Other Apps", systemImage: "square.and.arrow.up.on.square")
+                }
+            }
             Button {
                 copy(url, message: "Link copied")
             } label: {
@@ -263,6 +273,10 @@ struct ShareMenuItems: View {
                 Label("Copy Link at Current Time", systemImage: "clock")
             }
         }
+    }
+
+    private var downloadedFile: URL? {
+        TopiDownloads.shared.playableFile(for: video.videoId)?.fileName.map(TopiDownloadStore.fileURL(named:))
     }
 
     /// A link at the whole seconds played, or a nudge to start the video first

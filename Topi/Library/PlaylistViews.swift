@@ -212,6 +212,8 @@ struct PlaylistVideosView: View {
     @State private var editedText = ""
     @State private var isEditingVideos = false
     @State private var isConfirmingDelete = false
+    @State private var isConfirmingDownload = false
+    @State private var isGatheringDownloads = false
 
     var body: some View {
         Group {
@@ -238,6 +240,22 @@ struct PlaylistVideosView: View {
             if session.isSignedIn, model.hasLoaded {
                 ToolbarItem(placement: .topBarTrailing) { actions }
             }
+            if session.isSignedIn, !model.videos.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isConfirmingDownload = true
+                    } label: {
+                        Label("Download All", systemImage: "arrow.down.circle")
+                    }
+                    .disabled(isGatheringDownloads)
+                }
+            }
+        }
+        .confirmationDialog(downloadQuestion, isPresented: $isConfirmingDownload, titleVisibility: .visible) {
+            Button("Download Videos") { downloadAll(audioOnly: false) }
+            Button("Download Audio Only") { downloadAll(audioOnly: true) }
+        } message: {
+            Text("Videos download at the quality set for this connection in Settings > Downloads, in the playlist’s order.")
         }
         .alert(textEdit?.title ?? "", isPresented: Binding(
             get: { textEdit != nil },
@@ -398,6 +416,31 @@ struct PlaylistVideosView: View {
         case YouTubeFeeds.likedVideosPlaylistId, "VL" + YouTubeFeeds.likedVideosPlaylistId: "hand.thumbsup"
         case _ where YouTubeFeeds.isMix(playlistId): "infinity"
         default: "list.bullet"
+        }
+    }
+
+    private var downloadQuestion: String {
+        let count = max(model.totalCount ?? 0, model.videos.count)
+        return count == 1 ? "Download 1 video?" : "Download \(count) videos?"
+    }
+
+    /// Loads the rest of the playlist, then queues every video in order
+    private func downloadAll(audioOnly: Bool) {
+        isGatheringDownloads = true
+        Task {
+            defer { isGatheringDownloads = false }
+            if model.continuation != nil {
+                ToastCenter.shared.show("Getting the playlist’s videos…", systemImage: "list.bullet")
+            }
+            // Pages until the end, or until a page fails
+            while let token = model.continuation, model.videos.count < 5000, !Task.isCancelled {
+                while model.isLoadingMore {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                await model.loadMore(using: session)
+                if model.continuation == token { break }
+            }
+            TopiDownloads.shared.download(model.videos, audioOnly: audioOnly, title: displayTitle)
         }
     }
 

@@ -144,7 +144,7 @@ extension TopiPlayerManager {
         }
     }
 
-    static func webVTTURL(from baseURL: String) -> String? {
+    nonisolated static func webVTTURL(from baseURL: String) -> String? {
         guard var components = URLComponents(string: baseURL) else { return nil }
         var items = components.queryItems ?? []
         items.removeAll { $0.name == "fmt" }

@@ -127,7 +127,7 @@ final class TopiPlayerManager {
     weak var session: YouTubeAccountSession?
     var loadTask: Task<Void, Never>?
     private var metadataTask: Task<Void, Never>?
-    private var captionsTask: Task<Void, Never>?
+    private(set) var captionsTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
     var watchTimeReporter: YouTubeWatchTimeReporter?
     var watchTimeTask: Task<Void, Never>?
@@ -156,6 +156,7 @@ final class TopiPlayerManager {
         self.session = session
         setUpHandoff()
         setUpPictureInPicture()
+        setUpCast()
         player.onStateChange = { [weak self] _ in
             self?.keepScreenAwakeWhilePlaying()
         }
@@ -193,6 +194,7 @@ final class TopiPlayerManager {
         if currentVideo?.videoId != video.videoId {
             setLooping(false)
         }
+        let leaving = currentVideo.flatMap { $0.videoId == video.videoId ? nil : $0.videoId }
         if remembersCurrent, let current = currentVideo, current.videoId != video.videoId {
             history.append(current)
             if history.count > Self.historyLimit {
@@ -227,6 +229,7 @@ final class TopiPlayerManager {
         updateNowPlaying()
         loadNowPlayingArtwork(for: video)
         prefetchPlaylistIfNeeded()
+        TopiDownloads.shared.playbackLeft(leaving)
     }
 
     func togglePlayPause() {
@@ -252,6 +255,7 @@ final class TopiPlayerManager {
         endWatchTimeReporting()
         setSleepTimer(nil)
         saveCurrentProgress()
+        let leaving = currentVideo?.videoId
         loadTask?.cancel()
         metadataTask?.cancel()
         captionsTask?.cancel()
@@ -293,6 +297,7 @@ final class TopiPlayerManager {
         isExpanded = false
         isFullscreen = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        TopiDownloads.shared.playbackLeft(leaving)
     }
 
     // MARK: - Internal Loading
@@ -373,7 +378,7 @@ final class TopiPlayerManager {
         if hadLoaded, !video.isLive, player.positionSeconds > 0 {
             resumePosition = player.positionSeconds
         }
-        TopiLog.player.notice("Stream failed to open or mid-play, resolving \(video.videoId, privacy: .public) again")
+        TopiLog.player.warning("Stream failed to open or mid-play, resolving \(video.videoId, privacy: .public) again")
         let client = session?.client ?? InnerTubeClient(config: .youtube)
         loadTask?.cancel()
         loadTask = Task { [weak self] in
@@ -415,13 +420,7 @@ final class TopiPlayerManager {
                 // History and watch time are reported from the WEB player
                 // response (see `startWatchTimeReporting`): stats URLs from
                 // the stream's client aren't recorded.
-                let resolved = try await YouTubeStreamTarget.resolveStream(
-                    videoId: video.videoId,
-                    using: client,
-                    quality: quality,
-                    audioOnly: isAudioOnly && !video.isLive,
-                    audioTrack: audioTrackPreference
-                )
+                let resolved = try await resolvePlayableTarget(for: video, using: client, quality: quality)
                 if Task.isCancelled { return }
                 if resolved.isLive {
                     markCurrentVideoLive(video.videoId)
@@ -451,6 +450,7 @@ final class TopiPlayerManager {
                     selectCaptionTrack(track)
                 }
                 followHandoff(to: video, startAt: resolved.isLive ? nil : resumePosition)
+                followCast(to: video, startAt: resolved.isLive ? nil : resumePosition)
                 refreshPictureInPicture()
                 return
             } catch let upcoming as UpcomingLiveStreamError {
@@ -503,14 +503,9 @@ final class TopiPlayerManager {
                     details: ChannelSubscriptionInfo(video: video)
                 )
             }
-            print("📊 [TopiPlayerManager] Loaded \(watch.related.count) related videos")
-            print("📊 [TopiPlayerManager] Comments continuation: \(watch.commentsContinuation ?? "nil")")
-            print("📊 [TopiPlayerManager] Watch video: \(watch.video?.title ?? "nil")")
-            print("📊 [TopiPlayerManager] Chapters: \(watch.chapters.count)")
         } catch {
             if !Task.isCancelled {
-                TopiLog.player.debug("Watch metadata failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                print("❌ [TopiPlayerManager] Watch metadata failed: \(error.localizedDescription)")
+                TopiLog.player.error("Watch metadata failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -573,7 +568,10 @@ final class TopiPlayerManager {
             startWatchTimeReporting(for: videoId, playerJSON: playerJSON)
         } catch {
             if !Task.isCancelled {
-                TopiLog.player.debug("Caption tracks failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                TopiLog.player.error("Caption tracks failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                // Without a connection, the captions saved with the download
+                captionTracks = downloadedCaptionTracks(for: videoId)
+                turnOnDownloadedCaptions()
             }
         }
         // A guest's web response has no frames, so ask for them on their own

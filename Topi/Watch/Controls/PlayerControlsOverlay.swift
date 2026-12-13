@@ -140,7 +140,7 @@ private struct PlayerControlsVisibility: ViewModifier {
     }
 }
 
-/// AirPlay, captions and the settings gear in both players; no PiP button, leaving the app starts it
+/// AirPlay and Google Cast, captions and the settings gear in both players; no PiP button, leaving the app starts it
 struct PlayerTopButtons<MenuTop: View, MenuBottom: View>: View {
     var onInteraction: () -> Void = {}
     /// Items added to the top of the gear's menu
@@ -151,9 +151,7 @@ struct PlayerTopButtons<MenuTop: View, MenuBottom: View>: View {
     @Environment(TopiPlayerManager.self) private var playerManager
 
     var body: some View {
-        AirPlayRoutePicker()
-            .playerIconButton()
-            .accessibilityLabel("AirPlay")
+        PlayerOutputMenu(onInteraction: onInteraction)
 
         if playerManager.streamTarget != nil, !playerManager.captionTracks.isEmpty {
             PlayerCaptionsMenu(onInteraction: onInteraction) {

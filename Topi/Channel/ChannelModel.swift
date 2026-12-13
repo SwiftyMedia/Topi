@@ -139,7 +139,7 @@ final class ChannelModel {
             contents[kind]?.continuation = next != token ? next : nil
         } catch {
             if Self.isCancellation(error) { return }
-            TopiLog.player.debug("Channel load-more failed: \(error.localizedDescription, privacy: .public)")
+            TopiLog.player.error("Channel load-more failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -183,7 +183,7 @@ final class ChannelModel {
             searchContent?.continuation = next != token ? next : nil
         } catch {
             if Self.isCancellation(error) { return }
-            TopiLog.player.debug("Channel search load-more failed: \(error.localizedDescription, privacy: .public)")
+            TopiLog.player.error("Channel search load-more failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

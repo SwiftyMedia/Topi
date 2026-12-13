@@ -71,17 +71,12 @@ enum TopiTheme {
     static let pagePadding: CGFloat = 16
     /// Space between stacked feed cards.
     static let feedSpacing: CGFloat = 24
-    static let topBarHeight: CGFloat = 48
-    static let navBarHeight: CGFloat = 48
     static let chipHeight: CGFloat = 34
-    static let chipRadius: CGFloat = 10
     static let pillHeight: CGFloat = 36
     /// Thumbnails in feeds and rows.
     static let thumbRadius: CGFloat = 14
     /// Small thumbnails (rows, the mini player).
     static let smallThumbRadius: CGFloat = 10
-    /// Cards and grouped surfaces.
-    static let cardRadius: CGFloat = 20
     static let rowThumbWidth: CGFloat = 168
     static let feedAvatar: CGFloat = 36
 }
@@ -89,8 +84,6 @@ enum TopiTheme {
 // MARK: - Type
 
 extension Font {
-    /// Page and sheet titles.
-    static let topiLargeTitle = Font.system(size: 30, weight: .bold)
     /// Section headers ("Up next", "Comments").
     static let topiSection = Font.system(size: 20, weight: .bold)
     /// Video titles in feeds and on the watch page.

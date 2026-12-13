@@ -105,8 +105,6 @@ final class NotificationsModel {
     private func fetch(client: InnerTubeClient, alerting: Bool, unseen: Int? = nil) async throws {
         let json = try await client.notificationMenu(client: .web)
         let page = YouTubeNotificationsParser.page(in: json)
-        let unreadOnYouTube = page.items.count { !$0.isRead }
-        TopiLog.notifications.info("Inbox has \(page.items.count) notifications, \(unreadOnYouTube) unread on YouTube")
         if !hasChecked {
             // YouTube leaves most unread, so the first look counts as seen and the badge shows its new count instead
             readIds.formUnion(page.items.map(\.id))
@@ -173,7 +171,6 @@ final class NotificationsModel {
         Task {
             do {
                 _ = try await client.recordNotificationClick(request, client: .web)
-                TopiLog.notifications.info("YouTube recorded opening a notification")
             } catch {
                 TopiLog.notifications.error("Couldn't mark a notification read on YouTube: \(error.localizedDescription)")
             }

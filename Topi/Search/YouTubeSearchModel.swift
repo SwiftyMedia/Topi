@@ -289,7 +289,7 @@ final class YouTubeSearchModel {
             suggestions = Array(results.prefix(10))
         } catch {
             if Self.isCancellation(error) { return }
-            TopiLog.search.debug("Suggestions failed: \(error.localizedDescription, privacy: .public)")
+            TopiLog.search.error("Suggestions failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

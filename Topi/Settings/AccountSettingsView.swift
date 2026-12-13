@@ -32,6 +32,14 @@ struct AccountSettingsView: View {
                         PlaybackSettingsPage()
                     }
                     SettingsLink(
+                        "Downloads",
+                        systemImage: "arrow.down.circle.fill",
+                        color: .blue,
+                        value: settings.downloadWifiQuality.title
+                    ) {
+                        DownloadSettingsPage()
+                    }
+                    SettingsLink(
                         "Captions",
                         systemImage: "captions.bubble.fill",
                         color: .blue,

@@ -52,7 +52,6 @@ final class CommentsService {
     /// a comments continuation, it is reused directly; otherwise the initial
     /// token is discovered via `next(videoId:)`.
     func loadInitial(videoId: String, initialContinuation: String? = nil) async throws -> CommentsPage {
-        TopiLog.comments.debug("Loading comments videoId=\(videoId)")
         let page: CommentsPage
         if let initialContinuation {
             page = try await fetchPage(continuation: initialContinuation)
@@ -70,12 +69,10 @@ final class CommentsService {
     }
 
     func loadPage(continuation: String) async throws -> CommentsPage {
-        TopiLog.comments.debug("Loading comments page")
-        return try await fetchPage(continuation: continuation)
+        try await fetchPage(continuation: continuation)
     }
 
     func loadReplies(continuation: String) async throws -> CommentRepliesPage {
-        TopiLog.comments.debug("Loading comment replies")
         let json = try await fetchContinuationJSON(continuation)
         reportReplyParams(in: json)
         return CommentsParser.parseRepliesPage(json)
@@ -84,7 +81,6 @@ final class CommentsService {
     /// `actionResults[0].status == "STATUS_SUCCEEDED"` means the vote/delete
     /// token was accepted; anything else means the UI should roll back.
     func performCommentAction(action: String) async throws -> Bool {
-        TopiLog.comments.debug("Performing comment action")
         do {
             let json = try await client.performCommentAction(action: action, client: .web)
             return Self.voteSucceeded(json)
@@ -207,7 +203,7 @@ final class CommentsService {
                 json = try await client.browse(browseId: "FEpost_detail", params: params, client: .web)
             }
         } catch {
-            TopiLog.comments.debug("Comments token lookup failed: \(error.localizedDescription)")
+            TopiLog.comments.error("Comments token lookup failed: \(error.localizedDescription, privacy: .public)")
             throw error
         }
         guard let token = CommentsParser.findInitialCommentsToken(in: json) else {

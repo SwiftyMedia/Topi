@@ -19,7 +19,7 @@ extension TopiPlayerManager {
             sponsorSegments = segments
         } catch {
             if !Task.isCancelled {
-                TopiLog.player.debug("SponsorBlock failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                TopiLog.player.error("SponsorBlock failed for \(videoId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
             return
         }
